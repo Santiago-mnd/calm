@@ -20,7 +20,7 @@ export interface Input {
 }
 
 export const inputLimits = {
-  cursorIntervalMs: 220,
+  cursorIntervalMs: 360,
   cursorMinDistancePx: 44,
   cursorIntensity: 0.42,
   cursorFastIntensity: 0.68,

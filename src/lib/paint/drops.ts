@@ -25,24 +25,27 @@ export interface DropUniforms {
 }
 
 export const dropTiming = {
-  lifeS: 3.4,
+  lifeS: 2.8,
   ringSettleS: 0.85,
   ringReach: 0.46,
-  waveDecayS: 1.15,
-  waveTailFromS: 2.4,
+  waveDecayS: 0.85,
+  waveTailFromS: 2.0,
   bloomSettleS: 0.4,
-  bloomFadeFromS: 1.4,
+  bloomFadeFromS: 0.8,
+  bloomFadeToS: 2.6,
   markSettleS: 0.45,
-  markFadeFromS: 0.7,
-  markFadeToS: 2.6,
+  markFadeFromS: 1.2,
+  markFadeToS: 2.8,
+  markMinIntensity: 0.6,
+  markFullIntensity: 0.85,
 } as const;
 
 export const ambientTiming = {
   firstDelayMs: 3400,
-  minGapMs: 4600,
-  maxGapMs: 9000,
-  minIntensity: 0.38,
-  maxIntensity: 0.6,
+  minGapMs: 7000,
+  maxGapMs: 16000,
+  minIntensity: 0.3,
+  maxIntensity: 0.5,
   reach: 0.7,
   minLobeDepth: 0.03,
   margin: 0.03,
@@ -80,9 +83,10 @@ export function dropShape(ageS: number, intensity: number): DropShape {
   const spreading = 1 / Math.sqrt(1 + 6 * ring);
   const amplitude = strength * attack * Math.exp(-age / dropTiming.waveDecayS) * tail * spreading;
   const bloomRadius = (0.012 + 0.05 * (1 - Math.exp(-age / dropTiming.bloomSettleS))) * size;
-  const bloomStrength = strength * (1 - smoothstep(dropTiming.bloomFadeFromS, dropTiming.lifeS, age));
+  const bloomStrength = strength * (1 - smoothstep(dropTiming.bloomFadeFromS, dropTiming.bloomFadeToS, age));
   const markRadius = (0.012 + 0.065 * (1 - Math.exp(-age / dropTiming.markSettleS))) * size;
-  const markStrength = strength * (1 - smoothstep(dropTiming.markFadeFromS, dropTiming.markFadeToS, age));
+  const marking = smoothstep(dropTiming.markMinIntensity, dropTiming.markFullIntensity, strength);
+  const markStrength = strength * marking * (1 - smoothstep(dropTiming.markFadeFromS, dropTiming.markFadeToS, age));
   return { ring, amplitude, bloomRadius, bloomStrength, markRadius, markStrength };
 }
 

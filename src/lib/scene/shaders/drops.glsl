@@ -38,7 +38,8 @@ Ripples ripplesAt(vec2 css, PaperSample paper, Brush brush) {
   float scale = dropScale();
   float squash = dropSquash();
   float lambda = 0.05 * scale;
-  float lineWidth = 0.0075 * scale + 0.8;
+  float lineBase = 0.0075 * scale + 0.8;
+  float lineWidth = lineBase * (1.0 + 0.55 * brush.drag);
   float jitter = brush.feather * 0.022 * scale;
   for (int i = 0; i < DROPS; i++) {
     if (i >= uDropCount) break;
@@ -50,24 +51,25 @@ Ripples ripplesAt(vec2 css, PaperSample paper, Brush brush) {
 
     float u = dist - at.z * scale + jitter;
     if (at.w > 0.0004 && u < 2.5 * lambda && u > -4.0 * lambda) {
-      float w = (u < 0.0 ? 1.15 : 0.5) * lambda;
+      float w = (u < 0.0 ? 0.8 : 0.5) * lambda;
       float env = exp(-(u * u) / (w * w));
       float phase = 6.2831853 * u / lambda;
       float c = cos(phase);
       float s = sin(phase);
       float slope = at.w * env * (-s * 6.2831853 / lambda - 2.0 * u / (w * w) * c);
       vec2 n = ds / max(dist, 1.0);
-      r.shift += n * vec2(1.0, squash) * slope * (0.065 * scale);
+      r.shift += n * vec2(1.0, squash) * slope * (0.09 * scale);
       r.height += at.w * env * c;
       float ul = u + 0.2 * lambda;
-      r.front += at.w * exp(-(ul * ul) / (lineWidth * lineWidth));
+      float side = mix(0.12, 1.0, smoothstep(-0.5, 0.7, n.y));
+      r.front += at.w * side * exp(-(ul * ul) / (lineWidth * lineWidth));
       r.energy += at.w * env;
     }
 
     float bloomPx = shape.x * scale;
     if (shape.y > 0.002 && dist < bloomPx + 0.045 * scale) {
-      float sd = dist - bloomPx + brush.feather * 0.016 * scale + brush.drag * 0.008 * scale;
-      Edge e = washEdge(sd, 0.25, 0.12, paper, brush);
+      float sd = dist - bloomPx + brush.feather * 0.03 * scale + brush.drag * 0.008 * scale;
+      Edge e = washEdge(sd, 0.6, 0.12, paper, brush);
       r.clear += shape.y * e.cover;
       r.rim += shape.y * e.rim * (1.0 + 2.5 * smoothstep(0.03 * scale, 0.0, bloomPx));
     }
@@ -75,7 +77,7 @@ Ripples ripplesAt(vec2 css, PaperSample paper, Brush brush) {
     float markPx = shape.z * scale;
     if (shape.w > 0.002 && dist < markPx + 0.045 * scale) {
       float sd = dist - markPx + brush.feather * 0.012 * scale;
-      Edge e = washEdge(sd, 0.45, 0.2, paper, brush);
+      Edge e = washEdge(sd, 0.8, 0.2, paper, brush);
       r.mark += shape.w * e.cover;
       r.markRim += shape.w * e.rim;
     }
@@ -85,6 +87,6 @@ Ripples ripplesAt(vec2 css, PaperSample paper, Brush brush) {
 }
 
 vec3 markPigment(Ripples rip, PaperSample paper) {
-  float density = 0.14 * rip.mark + 0.34 * rip.markRim;
+  float density = 0.075 * rip.mark + 0.06 * rip.markRim;
   return density * granulate(paper, 0.5) * uPigmentLight;
 }

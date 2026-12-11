@@ -78,7 +78,7 @@ describe('cursor', () => {
     slow.fire('pointermove', mouse(200, 100));
     const fast = setup();
     fast.fire('pointermove', mouse(100, 100));
-    fast.state.time = 250;
+    fast.state.time = inputLimits.cursorIntervalMs + 40;
     fast.fire('pointermove', mouse(900, 100));
     expect(fast.drops[1]?.intensity).toBeGreaterThan(slow.drops[1]?.intensity ?? 1);
     expect(fast.drops[1]?.intensity).toBeLessThanOrEqual(1);

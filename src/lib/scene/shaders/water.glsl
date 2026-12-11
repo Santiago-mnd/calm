@@ -90,8 +90,8 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stone
   vec3 k = max(wash, 0.0) * settle * uPigmentLight + tint(max(glaze, 0.0) * settle, 0.25 + 0.5 * brush.pool);
 
   float swell = clamp(rip.height, -1.0, 1.0);
-  k *= (1.0 - 0.5 * max(swell, 0.0) + 0.6 * max(-swell, 0.0)) * (1.0 - 0.7 * rip.clear);
-  float pooled = 0.5 + 0.5 * smoothstep(0.0, 0.8, 1.2 * paper.valley + 0.6 * max(brush.pool + 0.2, 0.0));
-  k += tint((0.5 * rip.front * pooled + 0.4 * rip.rim) * settle, 0.35) * edge.cover;
+  k *= (1.0 - 0.5 * max(swell, 0.0) + 0.6 * max(-swell, 0.0)) * (1.0 - 0.4 * rip.clear);
+  float pooled = 0.1 + 0.9 * smoothstep(0.0, 0.8, 1.2 * paper.valley + 0.6 * max(brush.pool + 0.2, 0.0));
+  k += tint((0.4 * rip.front * pooled + 1.0 * rip.rim) * settle, 0.35) * edge.cover;
   return k * (1.0 - smoothstep(0.4, 0.95, stoneCover) * 0.94);
 }

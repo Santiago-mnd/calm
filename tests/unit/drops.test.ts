@@ -14,6 +14,7 @@ import {
   type DropEvent,
 } from '../../src/lib/paint/drops';
 import { limits } from '../../src/lib/paint/limits';
+import { inputLimits } from '../../src/lib/scene/input';
 
 const scene = composeActII({ seed: 20261211, progress: 0, viewport: describeViewport(1440, 900) });
 
@@ -28,7 +29,7 @@ describe('dropShape', () => {
 
   it('el anillo solo crece y no pasa de su alcance', () => {
     let previous = -1;
-    for (let age = 0; age <= 3.3; age += 0.05) {
+    for (let age = 0; age < dropLifeMs / 1000; age += 0.05) {
       const { ring } = dropShape(age, 1);
       expect(ring).toBeGreaterThanOrEqual(previous);
       expect(ring).toBeLessThan(0.5);
@@ -67,9 +68,35 @@ describe('dropShape', () => {
     expect(hard.amplitude).toBeGreaterThan(soft.amplitude);
   });
 
-  it('la marca sobre el papel se apaga antes que la onda', () => {
-    expect(dropShape(2.7, 0.8).markStrength).toBe(0);
-    expect(dropShape(2.7, 0.8).amplitude).toBeGreaterThan(0);
+  it('el centro empieza a apagarse pronto y no queda nada cuando la onda aún se mueve', () => {
+    expect(dropShape(0.8, 0.85).bloomStrength).toBeCloseTo(0.85, 9);
+    expect(dropShape(1.8, 0.85).bloomStrength).toBeLessThan(0.6 * dropShape(0.8, 0.85).bloomStrength);
+    expect(dropShape(2.6, 0.85).bloomStrength).toBe(0);
+    expect(dropShape(2.6, 0.85).amplitude).toBeGreaterThan(0);
+  });
+
+  it('la marca sobre el papel solo queda con un toque, no con el cursor ni con las gotas propias', () => {
+    expect(dropShape(0.3, 0.42).markStrength).toBe(0);
+    expect(dropShape(0.3, 0.68).markStrength).toBeLessThan(0.2);
+    expect(dropShape(0.3, ambientTiming.maxIntensity).markStrength).toBe(0);
+    expect(dropShape(0.3, 0.85).markStrength).toBeGreaterThan(0.8);
+    expect(dropShape(0.3, 1).markStrength).toBeGreaterThan(0.99);
+  });
+
+  it('la marca aguanta hasta 1.2 s y se apaga sin saltos antes del fin de la vida de la gota', () => {
+    expect(dropShape(1.2, 0.85).markStrength).toBeCloseTo(0.85, 9);
+    let previous = dropShape(1.2, 0.85).markStrength;
+    for (let age = 1.25; age < dropLifeMs / 1000; age += 0.05) {
+      const { markStrength } = dropShape(age, 0.85);
+      expect(markStrength).toBeLessThanOrEqual(previous);
+      expect(previous - markStrength).toBeLessThan(0.12);
+      previous = markStrength;
+    }
+    expect(dropShape(dropLifeMs / 1000 - 0.01, 0.85).markStrength).toBeLessThan(0.01);
+  });
+
+  it('la vida de la gota y el ritmo del cursor encajan: la gota más vieja no se corta antes de apagarse', () => {
+    expect(inputLimits.cursorIntervalMs * limits.drops).toBeGreaterThanOrEqual(dropLifeMs);
   });
 });
 
@@ -86,6 +113,16 @@ describe('gotas activas', () => {
     expect(drops).toHaveLength(limits.drops);
     expect(drops[0]?.x).toBeCloseTo(3 / 20, 9);
     expect(drops[drops.length - 1]?.x).toBeCloseTo((limits.drops + 2) / 20, 9);
+  });
+
+  it('al ritmo máximo del cursor, el tope de gotas nunca saca una que todavía se ve', () => {
+    let drops: DropEvent[] = [];
+    for (let index = 0; index < 60; index += 1) {
+      const now = index * inputLimits.cursorIntervalMs;
+      const alive = activeDrops(drops, now);
+      drops = addDrop(drops, drop(now, 0.5, 0.8, 0.68));
+      alive.forEach((old) => expect(drops).toContain(old));
+    }
   });
 
   it('no muta la lista de entrada', () => {

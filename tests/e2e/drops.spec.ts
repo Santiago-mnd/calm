@@ -61,21 +61,21 @@ test('el cursor deja gotas por donde pasa y respeta el límite de frecuencia', a
   for (let step = 1; step <= 20; step += 1) await page.mouse.move(300 + step * 30, 200 + step * 5);
   expect(await drops(page)).toHaveLength(1);
 
-  await page.clock.fastForward(300);
+  await page.clock.fastForward(400);
   await page.mouse.move(1000, 400);
   await page.mouse.move(1100, 420);
   expect(await drops(page)).toHaveLength(2);
 
-  await page.clock.fastForward(300);
+  await page.clock.fastForward(400);
   await page.mouse.move(1010, 405);
   expect(await drops(page)).toHaveLength(2);
 
-  await page.clock.fastForward(300);
+  await page.clock.fastForward(400);
   await page.mouse.move(700, 300);
   const seen = await drops(page);
   expect(seen).toHaveLength(3);
   const gaps = seen.slice(1).map((drop, index) => drop.timeMs - (seen[index]?.timeMs ?? 0));
-  gaps.forEach((gap) => expect(gap).toBeGreaterThanOrEqual(220));
+  gaps.forEach((gap) => expect(gap).toBeGreaterThanOrEqual(360));
 });
 
 test('un toque sobre un control no crea gota', async ({ page }) => {
