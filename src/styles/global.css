@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+@custom-variant scene-live (&:where([data-scene='live'] *));
+@custom-variant scene-active (&:where([data-scene='pending'] *, [data-scene='live'] *));
+@custom-variant short (@media (max-height: 30rem));
+
+@theme {
+  --color-*: initial;
+  --color-paper: #f0f1e5;
+  --color-paper-grain: #e7e8da;
+  --color-ink: #272f34;
+  --color-ink-soft: #555c61;
+  --color-wash-deep: #4d575d;
+  --color-wash-light: #a4acb1;
+
+  --font-*: initial;
+  --font-sans: var(--font-instrument-sans), system-ui, sans-serif;
+
+  --text-brand: 1.375rem;
+  --text-brand--line-height: 1;
+  --text-brand--letter-spacing: -0.01em;
+  --text-brand-phone: 1.25rem;
+  --text-brand-phone--line-height: 1;
+  --text-brand-phone--letter-spacing: -0.01em;
+  --text-control: 1rem;
+  --text-control--line-height: 1.2;
+  --text-act: 1.125rem;
+  --text-act--line-height: 1.4;
+  --text-act--letter-spacing: -0.02em;
+
+  --spacing-edge: 2.75rem;
+  --spacing-edge-phone: 1.25rem;
+  --spacing-edge-short: 1.25rem;
+  --spacing-target: 2.75rem;
+  --spacing-rule: 8rem;
+  --spacing-copy-top: 7.5rem;
+
+  --container-copy: 30ch;
+
+  --ease-calm: cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
