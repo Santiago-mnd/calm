@@ -58,4 +58,21 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 
 ## Comandos
 
-Se completan con el andamiaje de la muestra.
+| Comando | Qué hace |
+|---|---|
+| `pnpm check` | `astro check` y `tsc --noEmit` |
+| `pnpm build` | Build estático en `dist/` |
+| `pnpm test` | Vitest (`lib/paint`, uniforms y frontera de OGL) |
+| `pnpm test:e2e` | Playwright con Chromium y SwiftShader |
+| `timeout 600 pnpm preview` | Sirve `dist/` con `scripts/serve.ts`. No se usa `astro preview`: en 7.5.1 se manda solo a segundo plano y escapa del `timeout` |
+| `node scripts/capture.ts <url> <dir>` | Capturas del renderer real en escritorio y teléfono |
+| `node scripts/posters.ts <url> public/posters` | Pósters desde el renderer real |
+| `node scripts/measure.ts <url>` | Llamadas de dibujo, pasadas, destinos de render, texturas y cuadros |
+
+Los tres scripts piden el build servido. WebGL sin GPU usa los argumentos de SwiftShader de `scripts/browser.ts`; un Chromium a la vez.
+
+## Trampas conocidas de OGL 1.0.11
+
+- Los uniforms de arreglo tienen que ir como `number[]`: con `Float32Array`, `Program.use` no los sube.
+- Un shader que no compila solo deja un `console.warn`; `painter.ts` revisa `LINK_STATUS` y deja el póster.
+- `new Renderer({ webgl: 2 })` baja a WebGL 1 sin avisar; se pide `webgl2` antes y se revisa `isWebgl2`.
