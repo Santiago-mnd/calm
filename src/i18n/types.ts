@@ -1,7 +1,26 @@
 export type Locale = 'es' | 'en';
 
+export interface AmbientOptionCopy {
+  readonly label: string;
+  readonly description: string;
+}
+
+export interface AmbientCopy {
+  readonly button: string;
+  readonly legend: string;
+  readonly procedural: AmbientOptionCopy;
+  readonly recording: AmbientOptionCopy;
+  readonly downloading: string;
+  readonly failed: string;
+  readonly announceFirstOpen: string;
+  readonly announceDownloading: string;
+  readonly announcePlayingProcedural: string;
+  readonly announcePlayingRecording: string;
+  readonly announceFailed: string;
+}
+
 export interface Copy {
-  readonly status: 'provisional';
+  readonly status: 'provisional' | 'final';
   readonly locale: Locale;
   readonly htmlLang: string;
   readonly ogLocale: string;
@@ -19,6 +38,8 @@ export interface Copy {
     readonly label: string;
     readonly sound: string;
     readonly pause: string;
+    readonly soundUnavailable: string;
+    readonly ambient: AmbientCopy;
     readonly languageVisible: string;
     readonly languageName: string;
     readonly languageLang: string;

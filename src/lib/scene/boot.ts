@@ -11,11 +11,7 @@ export function boot(): void {
     setScene('static');
     return;
   }
-  const reserves = Array.from(document.querySelectorAll('[data-reserve]'));
-  import('./mount')
-    .then(({ mount }) => {
-      const mounted = mount({ stage, canvas, reserves, onLive: () => setScene('live') });
-      if (!mounted) setScene('static');
-    })
+  import('./app')
+    .then(({ start }) => start({ stage, canvas, setScene }))
     .catch(() => setScene('static'));
 }

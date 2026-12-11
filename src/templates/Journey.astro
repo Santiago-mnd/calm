@@ -12,7 +12,7 @@ interface Props {
 const { copy } = Astro.props;
 ---
 
-<Brand name={copy.siteName} />
+<Brand name={copy.siteName} ambient={copy.controls.ambient} soundUnavailable={copy.controls.soundUnavailable} />
 <main>
   <Act
     id="act-ii"

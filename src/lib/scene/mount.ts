@@ -1,123 +1,221 @@
 import { composeActII, describeViewport, stillProgress } from '../paint/composition';
-import {
-  activeDrops,
-  addDrop,
-  ambientDelayMs,
-  ambientDrop,
-  createDrop,
-  packDrops,
-  type DropEvent,
-} from '../paint/drops';
+import { ambientDelayMs, ambientDrop, createDrop, type DropEvent } from '../paint/drops';
+import { limits } from '../paint/limits';
 import type { ActIIScene } from '../paint/types';
-import { createPainter } from './gl/painter';
+import type { Perf } from '../perf';
+import {
+  canSpawnAutonomousDrop,
+  canSpawnUserDrop,
+  dropStyle,
+  isMotionFrozen,
+  type Prefs,
+  type PrefsState,
+} from '../prefs';
+import { createRunGate } from '../run-gate';
+import { createContextGuard, type ContextTarget } from './gl/context';
+import { createPainter, type Painter } from './gl/painter';
 import { createInput } from './input';
 import { createLoop } from './loop';
+import type { Quality } from './quality';
+import {
+  hasFixedDrops,
+  livePaintDrops,
+  packPaintDrops,
+  shiftDrops,
+  withoutExpanding,
+  type PaintDrop,
+  type PaintDropStyle,
+} from './still-drops';
 import { cappedDpr, rectOf } from './viewport';
 
 export const paintSeed = 20261211;
 export const dropEventName = 'calm:drop';
 
+export interface Instruments {
+  quality: Pick<Quality, 'frame' | 'interrupt'> | null;
+  perf: Pick<Perf, 'frame' | 'interrupt' | 'posterShown' | 'setInfo'> | null;
+  dpr: ((baseDpr: number) => number) | null;
+}
+
+export type PosterState = 'pending' | 'live';
+
 export interface MountOptions {
   readonly stage: HTMLElement;
   readonly canvas: HTMLCanvasElement;
   readonly reserves: readonly Element[];
-  readonly onLive: () => void;
+  readonly prefs: Prefs;
+  readonly instruments: Instruments;
+  readonly setScene: (state: PosterState) => void;
 }
 
 export interface Mounted {
   readonly events: EventTarget;
   onDrop(listener: (drop: DropEvent) => void): () => void;
+  remeasure(): void;
   destroy(): void;
 }
 
-interface Activity {
-  isActive(): boolean;
-  destroy(): void;
-}
-
-function watchActivity(canvas: Element, onChange: () => void): Activity {
-  let inView = true;
-  const observer =
-    typeof IntersectionObserver === 'undefined'
-      ? null
-      : new IntersectionObserver((entries) => {
-          const latest = entries[entries.length - 1];
-          if (!latest) return;
-          inView = latest.isIntersecting;
-          onChange();
-        });
-  observer?.observe(canvas);
-  const onVisibility = (): void => onChange();
-  document.addEventListener('visibilitychange', onVisibility);
-  return {
-    isActive: () => inView && document.visibilityState === 'visible',
-    destroy() {
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
-    },
-  };
-}
+const neutralState: PrefsState = { reducedMotion: false, paused: false, soundOn: false };
+const viewOnly = { getState: () => neutralState, subscribe: () => () => undefined };
 
 function ignoresTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[data-reserve], a, button, input, select, textarea') !== null;
+  return (
+    target instanceof Element &&
+    target.closest('[data-reserve], [data-perf-panel], a, button, input, select, textarea') !== null
+  );
 }
 
-export function mount({ stage, canvas, reserves, onLive }: MountOptions): Mounted | null {
-  const painter = createPainter(canvas);
-  if (!painter) return null;
+export function mount({ stage, canvas, reserves, prefs, instruments, setScene }: MountOptions): Mounted | null {
   const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+  const view = createRunGate(canvas, { prefs: viewOnly });
 
+  let drops: PaintDrop[] = [];
   let scene: ActIIScene | null = null;
+  let preparedFor: Painter | null = null;
   let sceneWidth = 0;
   let sceneHeight = 0;
   let sceneDpr = 0;
-  let drops: readonly DropEvent[] = [];
-  let live = false;
+  let reservesDirty = false;
+  let stillPending = true;
+  let revealPending = false;
   let destroyed = false;
   let ambientIndex = 0;
   let ambientTimer = 0;
+  let lastPaintMs = performance.now();
+  let frozenAt: number | null = isMotionFrozen(prefs.getState()) ? lastPaintMs : null;
+  let reportedTo: unknown = null;
+  let reportedSize = '';
 
-  const activity = watchActivity(canvas, () => loop.invalidate());
+  function frameAllowed(): boolean {
+    if (destroyed || !view.isActive()) return false;
+    return !isMotionFrozen(prefs.getState()) || stillPending;
+  }
 
-  function draw(timeMs: number): void {
-    if (!painter) return;
+  const loop = createLoop(draw, { isActive: frameAllowed });
+
+  function requestStill(): void {
+    stillPending = true;
+    loop.invalidate();
+  }
+
+  function goIdle(): void {
+    instruments.perf?.interrupt();
+    instruments.quality?.interrupt();
+  }
+
+  function currentDpr(): number {
+    const base = cappedDpr(window.devicePixelRatio, coarsePointer);
+    return instruments.dpr ? instruments.dpr(base) : base;
+  }
+
+  function prepare(painter: Painter): boolean {
     const width = stage.clientWidth;
     const height = stage.clientHeight;
-    if (width === 0 || height === 0) return;
-    const dpr = cappedDpr(window.devicePixelRatio, coarsePointer);
-    if (!scene || width !== sceneWidth || height !== sceneHeight || dpr !== sceneDpr) {
+    if (width === 0 || height === 0) return false;
+    const dpr = currentDpr();
+    const resized = preparedFor !== painter || width !== sceneWidth || height !== sceneHeight || dpr !== sceneDpr;
+    if (!resized && !reservesDirty && scene) return true;
+    if (resized) {
+      painter.resize(width, height, dpr);
+      preparedFor = painter;
       sceneWidth = width;
       sceneHeight = height;
       sceneDpr = dpr;
-      painter.resize(width, height, dpr);
-      scene = composeActII({
-        seed: paintSeed,
-        progress: stillProgress,
-        viewport: describeViewport(width, height),
-        reserves: reserves.map(rectOf),
-      });
     }
-    drops = activeDrops(drops, timeMs);
-    painter.paint(scene, packDrops(drops, timeMs, scene.aspect));
-    if (!live) {
-      live = true;
-      requestAnimationFrame(onLive);
-    }
-    if (drops.length > 0) loop.invalidate();
+    scene = composeActII({
+      seed: paintSeed,
+      progress: stillProgress,
+      viewport: describeViewport(width, height),
+      reserves: reserves.map(rectOf),
+    });
+    reservesDirty = false;
+    return true;
   }
 
-  const loop = createLoop(draw, { isActive: () => !destroyed && activity.isActive() });
+  function report(painter: Painter): void {
+    const perf = instruments.perf;
+    if (!perf) return;
+    const stats = painter.stats();
+    const size = `${stats.drawingBuffer[0]}×${stats.drawingBuffer[1]} px (escala ${sceneDpr.toFixed(2)})`;
+    if (reportedTo === perf && reportedSize === size) return;
+    reportedTo = perf;
+    reportedSize = size;
+    perf.setInfo('canvas', size);
+    perf.setInfo('passes', stats.fullscreenPasses);
+  }
 
-  function spawn(drop: DropEvent): void {
-    drops = addDrop(drops, drop);
-    stage.dispatchEvent(new CustomEvent<DropEvent>(dropEventName, { detail: drop }));
-    loop.invalidate();
+  function render(painter: Painter, timeMs: number): boolean {
+    if (!prepare(painter) || !scene) return false;
+    const paintMs = frozenAt ?? timeMs;
+    drops = livePaintDrops(drops, paintMs, timeMs);
+    painter.paint(scene, packPaintDrops(drops, paintMs, timeMs, scene.aspect));
+    lastPaintMs = paintMs;
+    if (revealPending) {
+      revealPending = false;
+      requestAnimationFrame(() => {
+        if (!destroyed && guard.state() === 'live') setScene('live');
+      });
+    }
+    return true;
+  }
+
+  function draw(timeMs: number): void {
+    const painter = guard.painter();
+    if (!painter) return;
+    stillPending = false;
+    if (!render(painter, timeMs)) return;
+    instruments.perf?.frame(timeMs);
+    instruments.quality?.frame(timeMs);
+    report(painter);
+    if (isMotionFrozen(prefs.getState())) stillPending = hasFixedDrops(drops, timeMs);
+    if (stillPending || (!isMotionFrozen(prefs.getState()) && drops.length > 0)) loop.invalidate();
+    else goIdle();
+  }
+
+  const contextTarget: ContextTarget = {
+    addEventListener: (type, listener) => canvas.addEventListener(type, listener),
+    removeEventListener: (type, listener) => canvas.removeEventListener(type, listener),
+  };
+
+  const guard = createContextGuard<Painter>({
+    target: contextTarget,
+    loop,
+    createPainter: () => createPainter(canvas),
+    destroyPainter: (painter) => painter.destroy(),
+    restore: (painter) => {
+      preparedFor = null;
+      stillPending = true;
+      render(painter, performance.now());
+    },
+    showPoster: () => {
+      revealPending = false;
+      setScene('pending');
+      instruments.perf?.posterShown(performance.now());
+    },
+    hidePoster: () => {
+      revealPending = true;
+    },
+    countTextures: (painter) => painter.stats().liveTextures,
+  });
+
+  if (!guard.attach()) {
+    view.destroy();
+    loop.destroy();
+    return null;
+  }
+
+  function spawn(event: DropEvent, style: PaintDropStyle): void {
+    drops = [...drops, { event, style, bornMs: event.timeMs }].slice(-limits.drops);
+    stage.dispatchEvent(new CustomEvent<DropEvent>(dropEventName, { detail: event }));
+    requestStill();
   }
 
   function scheduleAmbient(): void {
     ambientTimer = window.setTimeout(() => {
       if (destroyed) return;
-      if (scene && activity.isActive()) spawn(ambientDrop(scene, paintSeed, ambientIndex, performance.now()));
+      if (scene && view.isActive() && canSpawnAutonomousDrop(prefs.getState())) {
+        spawn(ambientDrop(scene, paintSeed, ambientIndex, performance.now()), 'expanding');
+      }
       ambientIndex += 1;
       scheduleAmbient();
     }, ambientDelayMs(paintSeed, ambientIndex));
@@ -126,17 +224,53 @@ export function mount({ stage, canvas, reserves, onLive }: MountOptions): Mounte
   const input = createInput({
     target: window,
     bounds: () => stage.getBoundingClientRect(),
-    isActive: () => activity.isActive(),
+    isActive: () => view.isActive(),
     now: () => performance.now(),
     ignores: ignoresTarget,
-    onDrop: (request) => spawn(createDrop(request.x, request.y, request.intensity, performance.now())),
+    onDrop: (request) => {
+      const state = prefs.getState();
+      const style = dropStyle(state);
+      if (!canSpawnUserDrop(state) || style === 'none') return;
+      spawn(createDrop(request.x, request.y, request.intensity, performance.now()), style);
+    },
   });
 
-  const onResize = (): void => loop.invalidate();
-  window.addEventListener('resize', onResize);
+  const unsubscribePrefs = prefs.subscribe((state, previous) => {
+    if (state.reducedMotion === previous.reducedMotion && state.paused === previous.paused) return;
+    const frozen = isMotionFrozen(state);
+    const wasFrozen = isMotionFrozen(previous);
+    if (state.reducedMotion && !previous.reducedMotion) drops = withoutExpanding(drops);
+    if (frozen && !wasFrozen) {
+      frozenAt = lastPaintMs;
+      goIdle();
+    } else if (!frozen && wasFrozen && frozenAt !== null) {
+      drops = shiftDrops(drops, performance.now() - frozenAt);
+      frozenAt = null;
+    }
+    requestStill();
+  });
 
-  loop.start();
+  const unsubscribeView = view.subscribe(() => {
+    if (view.isActive()) requestStill();
+    else goIdle();
+  });
+
+  const reserveObserver =
+    typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(() => {
+          reservesDirty = true;
+          requestStill();
+        });
+  for (const reserve of reserves) reserveObserver?.observe(reserve);
+
+  const onResize = (): void => requestStill();
+  const onPageShow = (): void => requestStill();
+  window.addEventListener('resize', onResize);
+  window.addEventListener('pageshow', onPageShow);
+
   scheduleAmbient();
+  requestStill();
 
   return {
     events: stage,
@@ -145,14 +279,22 @@ export function mount({ stage, canvas, reserves, onLive }: MountOptions): Mounte
       stage.addEventListener(dropEventName, handler);
       return () => stage.removeEventListener(dropEventName, handler);
     },
+    remeasure() {
+      reservesDirty = true;
+      requestStill();
+    },
     destroy() {
       destroyed = true;
       window.clearTimeout(ambientTimer);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('pageshow', onPageShow);
+      reserveObserver?.disconnect();
+      unsubscribePrefs();
+      unsubscribeView();
       input.destroy();
-      activity.destroy();
+      view.destroy();
       loop.destroy();
-      painter.destroy();
+      guard.destroy();
     },
   };
 }

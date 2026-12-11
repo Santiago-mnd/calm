@@ -1,8 +1,8 @@
 import { en } from './en';
 import { es } from './es';
-import type { Copy, Locale } from './types';
+import type { AmbientCopy, Copy, Locale } from './types';
 
-export type { Copy, Locale };
+export type { AmbientCopy, Copy, Locale };
 
 const copies: Record<Locale, Copy> = { es, en };
 
