@@ -15,7 +15,7 @@ async function loadAudio(): Promise<SoundAudio> {
   return createAudio();
 }
 
-async function loadInstruments(instruments: Instruments, perfRequested: boolean): Promise<void> {
+async function loadInstruments(instruments: Instruments, perfRequested: boolean, onReady: () => void): Promise<void> {
   const { createQuality, effectiveDpr, qualityText } = await import('./quality');
   const quality = createQuality();
   instruments.quality = quality;
@@ -27,6 +27,7 @@ async function loadInstruments(instruments: Instruments, perfRequested: boolean)
   quality.subscribe((level) => perf.setInfo('quality', qualityText(level)));
   mountPerfPanel(perf);
   instruments.perf = perf;
+  onReady();
 }
 
 export function start({ stage, canvas, setScene }: AppOptions): void {
@@ -45,5 +46,5 @@ export function start({ stage, canvas, setScene }: AppOptions): void {
     });
   });
   const perfRequested = new URLSearchParams(location.search).has('perf');
-  loadInstruments(instruments, perfRequested).catch(() => undefined);
+  loadInstruments(instruments, perfRequested, () => mounted.reportInstruments()).catch(() => undefined);
 }

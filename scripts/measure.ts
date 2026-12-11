@@ -1,5 +1,12 @@
-import type { Page } from '@playwright/test';
+import { gzipSync } from 'node:zlib';
+import type { Browser, Page } from '@playwright/test';
 import { launchBrowser } from './browser.ts';
+
+interface Weight {
+  readonly file: string;
+  readonly raw: number;
+  readonly gzip: number;
+}
 
 interface Counters {
   draws: number;
@@ -11,9 +18,67 @@ interface Counters {
   rafRequests: number;
 }
 
+async function weigh(browser: Browser, url: string, turnSoundOn: boolean): Promise<Weight[]> {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const scripts = new Map<string, Weight>();
+    page.on('response', async (response) => {
+      const path = new URL(response.url()).pathname;
+      if (!path.endsWith('.js') || !path.includes('/_astro/')) return;
+      const body = await response.body().catch(() => null);
+      if (!body) return;
+      scripts.set(path, { file: path.split('/').pop() ?? path, raw: body.length, gzip: gzipSync(body, { level: 9 }).length });
+    });
+    await page.goto(url, { waitUntil: 'load' });
+    const deadline = Date.now() + 120_000;
+    while ((await page.evaluate(() => document.documentElement.dataset.scene)) === 'pending') {
+      if (Date.now() > deadline) throw new Error('la escena no quedó viva');
+      await page.waitForTimeout(400);
+    }
+    await page.waitForTimeout(800);
+    if (turnSoundOn) {
+      await page.locator('[data-control="sound"]').click();
+      await page.waitForFunction(() => !document.querySelector('[data-control="sound"]')?.hasAttribute('aria-busy'), null, { timeout: 60_000 });
+      await page.waitForTimeout(500);
+    }
+    return [...scripts.values()];
+  } finally {
+    await context.close();
+  }
+}
+
+function kilobytes(bytes: number): number {
+  return Math.round((bytes / 1024) * 100) / 100;
+}
+
 const [baseUrl = 'http://127.0.0.1:4417'] = process.argv.slice(2);
 const browser = await launchBrowser();
 try {
+  const html = await (await fetch(baseUrl)).text();
+  const critical = [...html.matchAll(/<script[^>]*type="module"[^>]*src="([^"]+)"/g)].map((match) => match[1] ?? '');
+  const plain = await weigh(browser, baseUrl, false);
+  const withSound = await weigh(browser, baseUrl, true);
+  const withPerf = await weigh(browser, `${baseUrl.replace(/\/$/, '')}/?perf`, false);
+  const isCritical = (entry: Weight) => critical.some((source) => source.endsWith(entry.file));
+  const isAudio = (entry: Weight) => entry.file.startsWith('audio.');
+  const isPerf = (entry: Weight) => entry.file.startsWith('perf');
+  const sum = (entries: readonly Weight[]) => entries.reduce((total, entry) => total + entry.gzip, 0);
+  const deferred = plain.filter((entry) => !isCritical(entry) && !isAudio(entry));
+  const weights = {
+    criticalGzipBytes: sum(plain.filter(isCritical)),
+    diferidoSinAudioNiPerfGzipKB: kilobytes(sum(deferred.filter((entry) => !isPerf(entry)))),
+    diferidoConPerfGzipKB: kilobytes(sum(withPerf.filter((entry) => !isCritical(entry) && !isAudio(entry)))),
+    audioGzipKB: kilobytes(sum(withSound.filter(isAudio))),
+    soloAlEncenderSonido: withSound.filter((entry) => !plain.some((other) => other.file === entry.file)).map((entry) => entry.file),
+    archivos: [...new Map([...plain, ...withSound, ...withPerf].map((entry) => [entry.file, entry])).values()].map((entry) => ({
+      archivo: entry.file,
+      crudoKB: kilobytes(entry.raw),
+      gzipKB: kilobytes(entry.gzip),
+    })),
+  };
+  console.log(JSON.stringify({ pesos: weights }, null, 2));
+
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
   const page = await context.newPage();
   await page.clock.install({ time: 0 });

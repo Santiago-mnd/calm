@@ -14,17 +14,19 @@ const { label, sound, pause, languageVisible, languageName, languageLang, langua
 const item = [
   'min-h-target min-w-target items-center text-control text-ink',
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink',
-  'max-sm:flex-1 max-sm:justify-center max-sm:border-l max-sm:border-ink-soft max-sm:first:border-l-0',
+  'max-sm:flex-1 max-sm:justify-center max-sm:border-ink-soft',
   'sm:w-rule sm:border-b sm:border-ink-soft sm:py-1 sm:last:border-b-0',
 ].join(' ');
 
-const link = `flex ${item}`;
+const link = `flex max-sm:scene-active:border-l ${item}`;
 
 const toggle = [
   item,
   'hidden scene-active:flex',
   'underline-offset-4 decoration-1 aria-pressed:underline aria-busy:decoration-dashed',
 ].join(' ');
+
+const pauseToggle = `${toggle} max-sm:border-l`;
 ---
 
 <div
@@ -34,7 +36,7 @@ const toggle = [
   class="fixed inset-x-0 bottom-edge-phone z-20 flex flex-row px-edge-phone sm:inset-x-auto sm:bottom-edge sm:left-edge sm:flex-col sm:px-0 short:bottom-edge-short"
 >
   <button type="button" data-control="sound" aria-pressed="false" class={toggle}>{sound}</button>
-  <button type="button" data-control="pause" aria-pressed="false" class={toggle}>{pause}</button>
+  <button type="button" data-control="pause" aria-pressed="false" class={pauseToggle}>{pause}</button>
   <a href={languageHref} hreflang={languageLang} class={link}>
     <span aria-hidden="true">{languageVisible}</span>
     <span class="sr-only" lang={languageLang}>{languageName}</span>

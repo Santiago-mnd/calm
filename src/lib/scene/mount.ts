@@ -52,6 +52,7 @@ export interface Mounted {
   readonly events: EventTarget;
   onDrop(listener: (drop: DropEvent) => void): () => void;
   remeasure(): void;
+  reportInstruments(): void;
   destroy(): void;
 }
 
@@ -282,6 +283,10 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
     remeasure() {
       reservesDirty = true;
       requestStill();
+    },
+    reportInstruments() {
+      const painter = guard.painter();
+      if (painter && sceneDpr > 0) report(painter);
     },
     destroy() {
       destroyed = true;
