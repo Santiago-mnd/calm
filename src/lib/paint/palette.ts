@@ -7,9 +7,11 @@ export const palette = {
   washLight: '#a4acb1',
 } as const;
 
-export const warmShift: Rgb = [0.95, 0.98, 1.07];
+export const warmShift: Rgb = [0.985, 0.995, 1.02];
 
-export const pigmentNeutrality = 0;
+export const deepNeutrality = 0.15;
+
+export const lightNeutrality = -0.55;
 
 function srgbChannelToLinear(channel: number): number {
   const c = channel / 255;

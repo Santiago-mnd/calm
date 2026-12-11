@@ -1,5 +1,5 @@
 import { limits } from './limits';
-import { absorptionFor, hexToLinear, neutralize, palette, pigmentNeutrality, scaleRgb, warmShift } from './palette';
+import { absorptionFor, deepNeutrality, hexToLinear, lightNeutrality, neutralize, palette, scaleRgb, warmShift } from './palette';
 import { createRandom, spread, type Random } from './random';
 import type {
   ActIIScene,
@@ -256,8 +256,8 @@ function composePaper(random: Random): Paper {
 }
 
 function composePigments(paper: Paper): Pigments {
-  const deep = neutralize(absorptionFor(hexToLinear(palette.washDeep), paper.color), pigmentNeutrality);
-  const light = neutralize(absorptionFor(hexToLinear(palette.washLight), paper.color), pigmentNeutrality);
+  const deep = neutralize(absorptionFor(hexToLinear(palette.washDeep), paper.color), deepNeutrality);
+  const light = neutralize(absorptionFor(hexToLinear(palette.washLight), paper.color), lightNeutrality);
   return { deep, light, warm: scaleRgb(deep, warmShift) };
 }
 
