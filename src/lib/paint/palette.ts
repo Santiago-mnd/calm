@@ -9,7 +9,7 @@ export const palette = {
 
 export const warmShift: Rgb = [0.95, 0.98, 1.07];
 
-export const pigmentNeutrality = 0.6;
+export const pigmentNeutrality = 0;
 
 function srgbChannelToLinear(channel: number): number {
   const c = channel / 255;

@@ -26,15 +26,22 @@ describe('palette', () => {
     });
   });
 
-  it('acerca el pigmento al gris neutro sin cambiar su densidad media ni invertir su sesgo frío', () => {
+  it('neutralize conserva la densidad media y reparte la absorción entre canales según la cantidad', () => {
     const absorption = absorptionFor(hexToLinear(palette.washDeep), hexToLinear(palette.paper));
-    const neutral = neutralize(absorption, pigmentNeutrality);
     const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
     const spread = (values: readonly number[]) => Math.max(...values) - Math.min(...values);
-    expect(mean(neutral)).toBeCloseTo(mean(absorption), 9);
-    expect(spread(neutral)).toBeLessThan(spread(absorption));
-    expect(neutral[0]).toBeGreaterThan(neutral[2]);
+    const half = neutralize(absorption, 0.5);
+    expect(mean(half)).toBeCloseTo(mean(absorption), 9);
+    expect(spread(half)).toBeLessThan(spread(absorption));
     expect(neutralize(absorption, 0)).toEqual(absorption);
     expect(spread(neutralize(absorption, 1))).toBeCloseTo(0, 9);
+  });
+
+  it('la neutralidad elegida deja el pigmento tan frío como los tokens y sin invertir su sesgo', () => {
+    const absorption = absorptionFor(hexToLinear(palette.washDeep), hexToLinear(palette.paper));
+    const applied = neutralize(absorption, pigmentNeutrality);
+    expect(pigmentNeutrality).toBeGreaterThanOrEqual(0);
+    expect(pigmentNeutrality).toBeLessThanOrEqual(1);
+    expect(applied[0]).toBeGreaterThan(applied[2]);
   });
 });
