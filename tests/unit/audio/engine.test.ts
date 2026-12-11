@@ -1,0 +1,413 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createEngine, defaultLimiter, engineTuning } from '../../../src/lib/audio/engine';
+import type { Engine, EngineOptions } from '../../../src/lib/audio/engine';
+import type { AudioState } from '../../../src/lib/audio/types';
+import { FakeAudioContext, FakeVisibility, asContext, settle } from './fake-audio';
+
+interface Harness {
+  engine: Engine;
+  fake: FakeAudioContext;
+  visibility: FakeVisibility;
+  states: AudioState[];
+  created: () => number;
+  prepared: () => number;
+  ready: () => number;
+  release: () => void;
+  fail: (error: Error) => void;
+}
+
+function harness(overrides: Partial<EngineOptions> = {}, deferPrepare = false): Harness {
+  const fake = new FakeAudioContext();
+  const visibility = new FakeVisibility();
+  const states: AudioState[] = [];
+  let created = 0;
+  let prepared = 0;
+  let ready = 0;
+  let release: () => void = () => undefined;
+  let fail: (error: Error) => void = () => undefined;
+  const engine = createEngine({
+    createContext: () => {
+      created += 1;
+      return asContext(fake);
+    },
+    prepare: () => {
+      prepared += 1;
+      if (!deferPrepare) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        release = resolve;
+        fail = reject;
+      });
+    },
+    onReady: () => {
+      ready += 1;
+    },
+    visibility,
+    ...overrides,
+  });
+  engine.subscribe((state) => states.push(state));
+  return {
+    engine,
+    fake,
+    visibility,
+    states,
+    created: () => created,
+    prepared: () => prepared,
+    ready: () => ready,
+    release: () => release(),
+    fail: (error) => fail(error),
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('estados del motor', () => {
+  it('arranca apagado y no crea contexto ni descarga nada', () => {
+    const { engine, created, prepared } = harness();
+    expect(engine.state).toBe('off');
+    expect(engine.failure).toBeNull();
+    expect(engine.context).toBeNull();
+    expect(created()).toBe(0);
+    expect(prepared()).toBe(0);
+  });
+
+  it('toggle() crea y reanuda el contexto antes de cualquier await', () => {
+    const { engine, fake, created, prepared } = harness({}, true);
+    engine.toggle();
+    expect(created()).toBe(1);
+    expect(fake.resumeCalls).toBe(1);
+    expect(prepared()).toBe(1);
+    expect(engine.state).toBe('loading');
+  });
+
+  it('en una segunda activación reanuda el mismo contexto dentro del clic', async () => {
+    const { engine, fake, created } = harness();
+    engine.toggle();
+    await settle();
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    engine.toggle();
+    expect(created()).toBe(1);
+    expect(fake.resumeCalls).toBe(2);
+    expect(engine.state).toBe('loading');
+    await settle();
+    expect(engine.state).toBe('on');
+  });
+
+  it('pasa de apagado a cargando y a sonando, y avisa a los suscriptores', async () => {
+    const { engine, states, ready } = harness();
+    engine.toggle();
+    expect(states).toEqual(['loading']);
+    await settle();
+    expect(engine.state).toBe('on');
+    expect(states).toEqual(['loading', 'on']);
+    expect(ready()).toBe(1);
+  });
+
+  it('no sale de cargando hasta que el audio esté listo', async () => {
+    const { engine, release } = harness({}, true);
+    engine.toggle();
+    await settle();
+    expect(engine.state).toBe('loading');
+    release();
+    await settle();
+    expect(engine.state).toBe('on');
+  });
+
+  it('dos clics seguidos dejan el sonido apagado y un tercero lo vuelve a encender', async () => {
+    const { engine, created, prepared } = harness({}, true);
+    engine.toggle();
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    engine.toggle();
+    expect(engine.state).toBe('loading');
+    expect(created()).toBe(1);
+    expect(prepared()).toBe(1);
+  });
+
+  it('apagar mientras carga no vuelve a sonar cuando termina la descarga', async () => {
+    const { engine, release, ready, states } = harness({}, true);
+    engine.toggle();
+    engine.toggle();
+    release();
+    await settle();
+    expect(engine.state).toBe('off');
+    expect(ready()).toBe(0);
+    expect(states).toEqual(['loading', 'off']);
+  });
+
+  it('un encendido nuevo reutiliza la descarga que ya estaba en curso', async () => {
+    const { engine, release, prepared } = harness({}, true);
+    engine.toggle();
+    engine.toggle();
+    engine.toggle();
+    release();
+    await settle();
+    expect(prepared()).toBe(1);
+    expect(engine.state).toBe('on');
+  });
+
+  it('apagar baja la ganancia maestra y suspende el contexto después del fundido', async () => {
+    vi.useFakeTimers();
+    const { engine, fake } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    const master = fake.gains[0];
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBe(0);
+    expect(fake.suspendCalls).toBe(0);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+  });
+
+  it('no suspende si la persona vuelve a encender antes del fundido', async () => {
+    vi.useFakeTimers();
+    const { engine, fake } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    engine.toggle();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.suspendCalls).toBe(0);
+    expect(engine.state).toBe('on');
+  });
+
+  it('sonando sube la ganancia maestra con un fundido', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    const master = fake.gains[0];
+    expect(master?.gain.value).toBe(0);
+    const ramp = master?.gain.last('setTargetAtTime');
+    expect(ramp?.[1]).toBe(engineTuning.masterLevel);
+    expect(ramp?.[3]).toBe(engineTuning.fadeInSeconds);
+  });
+});
+
+describe('cadena de salida', () => {
+  it('conecta ganancia maestra, limitador y destino, en ese orden', () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    const master = fake.gains[0];
+    const limiter = fake.compressors[0];
+    expect(master?.outputs).toEqual([limiter]);
+    expect(limiter?.outputs).toEqual([fake.destination]);
+  });
+
+  it('configura el compresor como limitador', () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    const limiter = fake.compressors[0];
+    expect(limiter?.threshold.value).toBe(defaultLimiter.threshold);
+    expect(limiter?.knee.value).toBe(0);
+    expect(limiter?.ratio.value).toBe(20);
+    expect(limiter?.attack.value).toBeLessThanOrEqual(0.005);
+    expect(limiter?.release.value).toBeGreaterThan(0);
+  });
+
+  it('acepta otros ajustes del limitador', () => {
+    const { engine, fake } = harness({ limiter: { threshold: -6, release: 0.3 } });
+    engine.toggle();
+    const limiter = fake.compressors[0];
+    expect(limiter?.threshold.value).toBe(-6);
+    expect(limiter?.release.value).toBe(0.3);
+    expect(limiter?.ratio.value).toBe(20);
+  });
+
+  it('entrega la ganancia maestra a quien la pida como salida', () => {
+    let output: unknown = null;
+    const { engine, fake } = harness({
+      onContext: (_context, node) => {
+        output = node;
+      },
+    });
+    engine.toggle();
+    expect(output).toBe(fake.gains[0]);
+  });
+});
+
+describe('interrupciones', () => {
+  it('pasa a interrumpido cuando el sistema detiene el contexto y vuelve solo', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.setState('interrupted');
+    expect(engine.state).toBe('interrupted');
+    await settle();
+    expect(fake.resumeCalls).toBeGreaterThan(1);
+    expect(engine.state).toBe('on');
+  });
+
+  it('se queda interrumpido si el sistema no deja reanudar y vuelve con statechange', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'reject';
+    fake.setState('interrupted');
+    await settle();
+    expect(engine.state).toBe('interrupted');
+    fake.setState('running');
+    expect(engine.state).toBe('on');
+  });
+
+  it('con la pestaña oculta pasa a interrumpido y suspende después del fundido', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    visibility.set(true);
+    expect(engine.state).toBe('interrupted');
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBe(0);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.resumeCalls).toBe(1);
+  });
+
+  it('al volver a verse la pestaña reanuda y vuelve a sonar', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    visibility.set(false);
+    expect(fake.resumeCalls).toBe(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+  });
+
+  it('si la pestaña vuelve antes del fundido no suspende', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    visibility.set(true);
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.suspendCalls).toBe(0);
+    expect(engine.state).toBe('on');
+  });
+
+  it('una pestaña oculta mientras carga termina en interrumpido, no en sonando', async () => {
+    const { engine, release, visibility } = harness({}, true);
+    engine.toggle();
+    visibility.set(true);
+    release();
+    await settle();
+    expect(engine.state).toBe('interrupted');
+    visibility.set(false);
+    await settle();
+    expect(engine.state).toBe('on');
+  });
+
+  it('un toque estando interrumpido reintenta una vez y el siguiente apaga', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'reject';
+    fake.setState('interrupted');
+    await settle();
+    const before = fake.resumeCalls;
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(before + 1);
+    await settle();
+    expect(engine.state).toBe('interrupted');
+    engine.toggle();
+    expect(engine.state).toBe('off');
+  });
+});
+
+describe('fallos', () => {
+  it('sin Web Audio se queda apagado y lo dice', () => {
+    const { engine, states } = harness({
+      createContext: () => {
+        throw new Error('sin Web Audio');
+      },
+    });
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    expect(engine.failure).toBe('unavailable');
+    expect(states).toEqual(['off']);
+  });
+
+  it('si el audio no carga vuelve a apagado con el fallo', async () => {
+    const { engine, fail } = harness({}, true);
+    engine.toggle();
+    fail(new Error('red'));
+    await settle();
+    expect(engine.state).toBe('off');
+    expect(engine.failure).toBe('unavailable');
+  });
+
+  it('si el contexto rechaza reanudar vuelve a apagado con el fallo', async () => {
+    const fake = new FakeAudioContext();
+    fake.resumeMode = 'reject';
+    const engine = createEngine({ createContext: () => asContext(fake), prepare: () => Promise.resolve(), visibility: null });
+    engine.toggle();
+    await settle();
+    expect(engine.state).toBe('off');
+    expect(engine.failure).toBe('unavailable');
+  });
+
+  it('un nuevo intento limpia el fallo y reutiliza el contexto', async () => {
+    let attempts = 0;
+    const fake = new FakeAudioContext();
+    const engine = createEngine({
+      createContext: () => asContext(fake),
+      visibility: null,
+      prepare: () => {
+        attempts += 1;
+        return attempts === 1 ? Promise.reject(new Error('red')) : Promise.resolve();
+      },
+    });
+    engine.toggle();
+    await settle();
+    expect(engine.failure).toBe('unavailable');
+    engine.toggle();
+    expect(engine.failure).toBeNull();
+    await settle();
+    expect(engine.state).toBe('on');
+    expect(attempts).toBe(2);
+  });
+
+  it('un contexto que nunca arranca vence el tiempo de espera', async () => {
+    vi.useFakeTimers();
+    const { engine, fake } = harness({ loadTimeoutMs: 1000 });
+    fake.resumeMode = 'pending';
+    engine.toggle();
+    expect(engine.state).toBe('loading');
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(engine.state).toBe('off');
+    expect(engine.failure).toBe('unavailable');
+  });
+});
+
+describe('ciclo de vida', () => {
+  it('no vuelve a avisar tras cancelar la suscripción', () => {
+    const { engine, states } = harness();
+    const seen: AudioState[] = [];
+    const stop = engine.subscribe((state) => seen.push(state));
+    stop();
+    engine.toggle();
+    expect(seen).toEqual([]);
+    expect(states).toEqual(['loading']);
+  });
+
+  it('destroy() cierra el contexto, quita los oyentes y ya no responde', async () => {
+    const { engine, fake, visibility, states } = harness();
+    engine.toggle();
+    await settle();
+    engine.destroy();
+    await settle();
+    expect(fake.closeCalls).toBe(1);
+    expect(visibility.listenerCount).toBe(0);
+    expect(fake.listeners.get('statechange')?.size ?? 0).toBe(0);
+    expect(engine.state).toBe('off');
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    expect(states.at(-1)).toBe('off');
+  });
+});
