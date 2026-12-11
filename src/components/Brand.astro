@@ -1,0 +1,11 @@
+---
+interface Props {
+  readonly name: string;
+}
+
+const { name } = Astro.props;
+---
+
+<header data-reserve class="fixed top-edge-phone left-edge-phone z-20 sm:top-edge sm:left-edge short:top-edge-short">
+  <h1 class="text-brand-phone font-normal text-ink sm:text-brand">{name}</h1>
+</header>

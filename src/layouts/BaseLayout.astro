@@ -1,0 +1,68 @@
+---
+import { Font } from 'astro:assets';
+import '../styles/global.css';
+import { copyFor, homePaths, locales, otherLocale, type Copy } from '../i18n';
+import { palette } from '../lib/paint/palette';
+
+interface SocialImage {
+  readonly src: string;
+  readonly width: number;
+  readonly height: number;
+  readonly alt: string;
+}
+
+interface Props {
+  readonly copy: Copy;
+  readonly title: string;
+  readonly description: string;
+  readonly path: string;
+  readonly indexable?: boolean;
+  readonly image?: SocialImage;
+}
+
+const { copy, title, description, path, indexable = true, image } = Astro.props;
+const site = Astro.site ?? new URL('https://calm.santiagos.mx');
+const canonical = new URL(path, site).href;
+const alternateLocale = copyFor(otherLocale(copy.locale)).ogLocale;
+const imageUrl = image ? new URL(image.src, site).href : undefined;
+---
+
+<!doctype html>
+<html lang={copy.htmlLang}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {indexable ? <link rel="canonical" href={canonical} /> : <meta name="robots" content="noindex" />}
+    {
+      indexable &&
+        locales.map((locale) => (
+          <link rel="alternate" hreflang={copyFor(locale).htmlLang} href={new URL(homePaths[locale], site).href} />
+        ))
+    }
+    {indexable && <link rel="alternate" hreflang="x-default" href={new URL(homePaths.es, site).href} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={copy.siteName} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={copy.ogLocale} />
+    <meta property="og:locale:alternate" content={alternateLocale} />
+    {imageUrl && <meta property="og:image" content={imageUrl} />}
+    {image && <meta property="og:image:width" content={String(image.width)} />}
+    {image && <meta property="og:image:height" content={String(image.height)} />}
+    {image && <meta property="og:image:alt" content={image.alt} />}
+    <meta name="twitter:card" content={image ? 'summary_large_image' : 'summary'} />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    {imageUrl && <meta name="twitter:image" content={imageUrl} />}
+    {image && <meta name="twitter:image:alt" content={image.alt} />}
+    <meta name="theme-color" content={palette.paper} />
+    <Font cssVariable="--font-instrument-sans" preload />
+    <script is:inline>document.documentElement.dataset.scene = 'pending';</script>
+  </head>
+  <body>
+    <slot />
+  </body>
+</html>

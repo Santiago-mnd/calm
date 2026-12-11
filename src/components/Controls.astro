@@ -1,0 +1,34 @@
+---
+interface Props {
+  readonly label: string;
+  readonly sound: string;
+  readonly pause: string;
+  readonly languageVisible: string;
+  readonly languageName: string;
+  readonly languageLang: string;
+  readonly languageHref: string;
+}
+
+const { label, sound, pause, languageVisible, languageName, languageLang, languageHref } = Astro.props;
+
+const item = [
+  'flex min-h-target min-w-target items-center text-control text-ink',
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink',
+  'max-sm:flex-1 max-sm:justify-center max-sm:border-l max-sm:border-ink-soft max-sm:first:border-l-0',
+  'sm:w-rule sm:border-b sm:border-ink-soft sm:py-1 sm:last:border-b-0',
+].join(' ');
+---
+
+<div
+  role="group"
+  aria-label={label}
+  data-reserve
+  class="fixed inset-x-0 bottom-edge-phone z-20 flex flex-row px-edge-phone sm:inset-x-auto sm:bottom-edge sm:left-edge sm:flex-col sm:px-0 short:bottom-edge-short"
+>
+  <button type="button" aria-pressed="false" class={item}>{sound}</button>
+  <button type="button" aria-pressed="false" class={item}>{pause}</button>
+  <a href={languageHref} hreflang={languageLang} class={item}>
+    <span aria-hidden="true">{languageVisible}</span>
+    <span class="sr-only" lang={languageLang}>{languageName}</span>
+  </a>
+</div>

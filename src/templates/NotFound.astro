@@ -1,0 +1,23 @@
+---
+import Brand from '../components/Brand.astro';
+import { homePaths, type Copy } from '../i18n';
+
+interface Props {
+  readonly copy: Copy;
+}
+
+const { copy } = Astro.props;
+---
+
+<Brand name={copy.siteName} />
+<main class="flex min-h-svh flex-col justify-center px-edge-phone sm:px-edge">
+  <h2 class="text-act font-normal text-ink">{copy.notFound.heading}</h2>
+  <p class="mt-2 max-w-copy text-act text-ink-soft">{copy.notFound.body}</p>
+  <p class="mt-6">
+    <a
+      href={homePaths[copy.locale]}
+      class="inline-flex min-h-target items-center text-control text-ink underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      >{copy.notFound.back}</a
+    >
+  </p>
+</main>

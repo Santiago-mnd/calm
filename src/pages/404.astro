@@ -1,0 +1,17 @@
+---
+import { copyFor } from '../i18n';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import NotFound from '../templates/NotFound.astro';
+
+const copy = copyFor('es');
+---
+
+<BaseLayout
+  copy={copy}
+  title={copy.notFound.title}
+  description={copy.notFound.description}
+  path="/404"
+  indexable={false}
+>
+  <NotFound copy={copy} />
+</BaseLayout>
