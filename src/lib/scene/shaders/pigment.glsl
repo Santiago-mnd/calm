@@ -1,35 +1,41 @@
+struct Brush {
+  float drag;
+  float bristle;
+  float feather;
+  float pool;
+};
+
 struct Edge {
   float cover;
   float rim;
 };
 
-Edge washEdge(float sdPx, float wet, float valley, float dryBrush, vec2 css, float salt) {
+Brush brushAt(vec2 css) {
+  Brush brush;
+  brush.pool = noise(css / 150.0 + uNoiseOffset.xw);
+  brush.feather = 0.65 * noise(css / 27.0 + uNoiseOffset.xz) + 0.35 * noise(css / 8.0 + uNoiseOffset.wy);
+  float sway = css.y + 30.0 * brush.pool + 2.5 * brush.feather;
+  brush.drag = noise(vec2(css.x / 150.0, sway / 7.0) + uNoiseOffset.zw);
+  brush.bristle = noise(vec2(css.x / 60.0, sway / 3.0) + uNoiseOffset.yx);
+  return brush;
+}
+
+Edge washEdge(float sdPx, float wet, float dryBrush, PaperSample paper, Brush brush) {
   float dry = 1.0 - wet;
-  float feather = wet * (fbm3(css / 9.0 + salt) * 12.0 + fbm3(css / 34.0 + salt * 1.7) * 14.0);
-  float soft = mix(1.1, 11.0, wet);
-  float band = smoothstep(-16.0, 0.0, sdPx);
-  float drag = noise(vec2(css.x / 42.0 + 0.08 * css.y, css.y / 2.3) + salt);
-  float skip = dry * dryBrush * band * ((0.55 - valley) * 8.0 + max(drag, 0.0) * 11.0);
-  float d = sdPx + feather + skip;
+  float peak = 0.5 - paper.valley;
+  float patchy = smoothstep(-0.25, 0.2, brush.pool + 0.6 * brush.feather);
+  float skip = dry * (peak * 2.0 + dryBrush * patchy * (max(brush.bristle, 0.0) * 16.0 + max(brush.drag, 0.0) * 18.0 + peak * 5.0));
+  float d = sdPx + wet * brush.feather * 22.0 + skip;
+  float soft = mix(0.85, 7.0, wet * wet);
+  float width = max(soft, min(fwidth(d) * 0.7, 5.0));
   Edge edge;
-  edge.cover = 1.0 - smoothstep(-soft * 0.5, soft * 0.5, d);
-  float rimDry = dry * exp(min(d, 0.0) / 2.4) * smoothstep(0.8, -0.6, d);
-  float tide = wet * wet * 0.35 * exp(-abs(d - soft * 0.42) / 1.2);
-  edge.rim = rimDry + tide;
+  edge.cover = 1.0 - smoothstep(-width, width, d);
+  edge.rim = dry * edge.cover * exp(min(d, 0.0) / 2.8) * (0.7 + 1.2 * max(brush.pool + 0.2, 0.0));
   return edge;
 }
 
-float granulate(float density, PaperSample paper, float amount) {
-  float settle = 1.0 + amount * ((paper.valley - 0.4) * 1.0 + paper.grain * 0.5);
-  return density * max(settle, 0.0);
-}
-
-float pooling(vec2 css, float salt) {
-  return fbm3(css / 140.0 + salt);
-}
-
-float dryBrushCoverage(float valley, float strength, float reach) {
-  return mix(1.0, smoothstep(reach - 0.2, reach + 0.2, valley), strength);
+float granulate(PaperSample paper, float amount) {
+  return max(1.0 + amount * ((paper.valley - 0.42) * 1.2 + paper.grain * 0.5), 0.0);
 }
 
 float rectDistance(vec2 point, vec4 rect) {
@@ -47,4 +53,8 @@ float reserveMask(vec2 css, float valley) {
     mask *= smoothstep(0.0, 9.0, d);
   }
   return mask;
+}
+
+vec3 tint(float density, float warmth) {
+  return density * mix(uPigmentDeep, uPigmentWarm, warmth);
 }

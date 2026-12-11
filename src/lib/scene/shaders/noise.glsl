@@ -16,13 +16,8 @@ vec2 hash22(vec2 cell) {
   return vec2(h) * (1.0 / 4294967295.0);
 }
 
-float hash12(vec2 cell) {
-  return hash22(cell).x;
-}
-
 vec2 gradientAt(vec2 cell) {
-  float angle = hash12(cell) * 6.2831853;
-  return vec2(cos(angle), sin(angle));
+  return hash22(cell) * 2.0 - 1.0;
 }
 
 vec3 noised(vec2 x) {
@@ -45,7 +40,14 @@ vec3 noised(vec2 x) {
 }
 
 float noise(vec2 x) {
-  return noised(x).x;
+  vec2 i = floor(x);
+  vec2 f = x - i;
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  float va = dot(gradientAt(i), f);
+  float vb = dot(gradientAt(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+  float vc = dot(gradientAt(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+  float vd = dot(gradientAt(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+  return mix(mix(va, vb, u.x), mix(vc, vd, u.x), u.y);
 }
 
 float fbm3(vec2 p) {
@@ -59,13 +61,12 @@ float fbm3(vec2 p) {
   return sum;
 }
 
-float fbm4(vec2 p) {
-  float sum = 0.0;
-  float amplitude = 0.5;
-  for (int i = 0; i < 4; i++) {
-    sum += amplitude * noise(p);
-    p = octaveTurn * p * 2.03 + 17.1;
-    amplitude *= 0.5;
-  }
-  return sum;
+float crisp(float threshold, float value, float softness) {
+  float width = max(softness, min(fwidth(value) * 0.75, 0.25));
+  return smoothstep(threshold - width, threshold + width, value);
+}
+
+float smoothMin(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
 }

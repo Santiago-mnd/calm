@@ -14,10 +14,19 @@ void main() {
   vec2 p = css / uUnit;
   PaperSample paper = paperAt(css);
   vec3 k = vec3(0.0);
-  float stoneCover = 0.0;
-  if (insideBox(p, uStoneBounds)) k += stonePigment(p, css, paper, stoneCover);
-  if (insideBox(p, uPuddleBounds)) k += puddlePigment(p, css, paper, stoneCover);
-  k *= reserveMask(css, paper.valley);
+  bool onStone = insideBox(p, uStoneBounds);
+  bool onPuddle = insideBox(p, uPuddleBounds);
+  if (onStone || onPuddle) {
+    Brush brush = brushAt(css);
+    float stoneCover = 0.0;
+    if (onStone) {
+      vec4 stone = stonePigment(p, css, paper, brush);
+      k += stone.rgb;
+      stoneCover = stone.a;
+    }
+    if (onPuddle) k += puddlePigment(p, css, paper, brush, stoneCover);
+    k *= reserveMask(css, paper.valley);
+  }
   vec3 color = paperColor(paper, css) * exp(-k);
   fragColor = vec4(linearToSrgb(color), 1.0);
 }

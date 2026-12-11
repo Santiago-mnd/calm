@@ -1,5 +1,5 @@
 import { limits } from './limits';
-import { absorptionFor, hexToLinear, palette, scaleRgb, warmShift } from './palette';
+import { absorptionFor, hexToLinear, neutralize, palette, pigmentNeutrality, scaleRgb, warmShift } from './palette';
 import { createRandom, spread, type Random } from './random';
 import type {
   ActIIScene,
@@ -68,11 +68,11 @@ const stoneOutline: readonly Vec2[] = [
 ];
 
 const stonePlanes: readonly PlaneRecipe[] = [
-  { from: [0.1, 0.5], to: [1.05, 0.63], density: 0.17, wetness: 0.4, bend: 0.12, warmth: 0.35 },
-  { from: [0.43, 0.63], to: [0.3, 0.02], density: 0.1, wetness: 0.28, bend: 0.14, warmth: 0.15 },
-  { from: [-0.1, 0.18], to: [1.7, 0.22], density: 0.2, wetness: 0.85, bend: 0.08, warmth: 0.45 },
-  { from: [1.0, 0.0], to: [1.22, 0.85], density: 0.1, wetness: 0.5, bend: 0.12, warmth: 0.25 },
-  { from: [1.25, 0.95], to: [0.25, 0.72], density: 0.05, wetness: 0.2, bend: 0.1, warmth: 0 },
+  { from: [-0.1, 0.34], to: [1.1, 0.585], density: 0.13, wetness: 0.3, bend: 0.16, warmth: 0.3 },
+  { from: [0.12, 0], to: [0.32, 0.45], density: 0.19, wetness: 0.45, bend: 0.14, warmth: 0.1 },
+  { from: [-0.1, 0.2], to: [0.75, 0], density: 0.3, wetness: 0.9, bend: 0.1, warmth: 0 },
+  { from: [0.72, 0.87], to: [0.2, 0.57], density: 0.1, wetness: 0.35, bend: 0.06, warmth: 0.4 },
+  { from: [0.62, 0.45], to: [0.8, 0.95], density: 0.08, wetness: 0.55, bend: 0.2, warmth: 0.2 },
 ];
 
 const puddleLobes: readonly LobeRecipe[] = [
@@ -177,9 +177,9 @@ function composeStone(frame: Frame, random: Random): Stone {
     bounds: boxAround(scenePoints, 0.04),
     outline,
     planes,
-    baseDensity: 0.13,
-    topLift: 0.48,
-    occlusion: 0.55,
+    baseDensity: 0.2,
+    topLift: 0.3,
+    occlusion: 0.3,
     roughness: 0.5,
   };
 }
@@ -204,13 +204,13 @@ function composePuddle(frame: Frame, progress: number, random: Random): Puddle {
     waterline: frame.stoneOrigin[1],
     lobes,
     islets,
-    shallowDensity: 0.12,
+    shallowDensity: 0.34,
     deepDensity: 0.46,
     depthReach: 0.065,
-    granulation: 0.7,
-    wetness: mix(0.36, 0.78, progress),
-    rim: 0.85,
-    dryBrush: 0.8,
+    granulation: 0.55,
+    wetness: mix(0.3, 0.78, progress),
+    rim: 0.5,
+    dryBrush: 1.1,
   };
 }
 
@@ -236,9 +236,9 @@ function composeReflection(progress: number): Reflection {
   return {
     skyLoad: mix(1, 0.55, progress),
     skyScale: 3.2,
-    stoneStrength: 0.5,
-    stoneSquash: 0.72,
-    ripple: 0.0035,
+    stoneStrength: 0.36,
+    stoneSquash: 0.45,
+    ripple: 0.008,
   };
 }
 
@@ -246,9 +246,9 @@ function composePaper(random: Random): Paper {
   const light: Vec2 = [-0.35, -0.94];
   return {
     color: hexToLinear(palette.paper),
-    toothSize: 5.5,
-    toothDepth: 1,
-    cockle: 0.6,
+    toothSize: 7,
+    toothDepth: 0.21,
+    cockle: 0.02,
     fiber: 0.5,
     light,
     offset: [random() * 500, random() * 500],
@@ -256,8 +256,8 @@ function composePaper(random: Random): Paper {
 }
 
 function composePigments(paper: Paper): Pigments {
-  const deep = absorptionFor(hexToLinear(palette.washDeep), paper.color);
-  const light = absorptionFor(hexToLinear(palette.washLight), paper.color);
+  const deep = neutralize(absorptionFor(hexToLinear(palette.washDeep), paper.color), pigmentNeutrality);
+  const light = neutralize(absorptionFor(hexToLinear(palette.washLight), paper.color), pigmentNeutrality);
   return { deep, light, warm: scaleRgb(deep, warmShift) };
 }
 

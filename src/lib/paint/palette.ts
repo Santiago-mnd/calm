@@ -7,7 +7,9 @@ export const palette = {
   washLight: '#a4acb1',
 } as const;
 
-export const warmShift: Rgb = [0.9, 0.96, 1.12];
+export const warmShift: Rgb = [0.95, 0.98, 1.07];
+
+export const pigmentNeutrality = 0.6;
 
 function srgbChannelToLinear(channel: number): number {
   const c = channel / 255;
@@ -31,4 +33,13 @@ export function absorptionFor(wash: Rgb, paper: Rgb): Rgb {
 
 export function scaleRgb(color: Rgb, factor: Rgb): Rgb {
   return [color[0] * factor[0], color[1] * factor[1], color[2] * factor[2]];
+}
+
+export function neutralize(absorption: Rgb, amount: number): Rgb {
+  const mean = (absorption[0] + absorption[1] + absorption[2]) / 3;
+  return [
+    absorption[0] + (mean - absorption[0]) * amount,
+    absorption[1] + (mean - absorption[1]) * amount,
+    absorption[2] + (mean - absorption[2]) * amount,
+  ];
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { absorptionFor, hexToLinear, palette } from '../../src/lib/paint/palette';
+import { absorptionFor, hexToLinear, neutralize, palette, pigmentNeutrality } from '../../src/lib/paint/palette';
 
 const css = readFileSync(new URL('../../src/styles/global.css', import.meta.url), 'utf8');
 
@@ -24,5 +24,17 @@ describe('palette', () => {
       expect(value).toBeGreaterThan(0);
       expect(paper[channel]! * Math.exp(-value)).toBeCloseTo(wash[channel]!, 6);
     });
+  });
+
+  it('acerca el pigmento al gris neutro sin cambiar su densidad media ni invertir su sesgo frío', () => {
+    const absorption = absorptionFor(hexToLinear(palette.washDeep), hexToLinear(palette.paper));
+    const neutral = neutralize(absorption, pigmentNeutrality);
+    const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+    const spread = (values: readonly number[]) => Math.max(...values) - Math.min(...values);
+    expect(mean(neutral)).toBeCloseTo(mean(absorption), 9);
+    expect(spread(neutral)).toBeLessThan(spread(absorption));
+    expect(neutral[0]).toBeGreaterThan(neutral[2]);
+    expect(neutralize(absorption, 0)).toEqual(absorption);
+    expect(spread(neutralize(absorption, 1))).toBeCloseTo(0, 9);
   });
 });
