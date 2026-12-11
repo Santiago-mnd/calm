@@ -84,12 +84,14 @@ try {
   const dropsEnd = await read(page);
   const animating = delta(dropsStart, dropsEnd);
 
-  await page.clock.fastForward(4000);
-  await page.waitForTimeout(1500);
-  const expiredStart = await read(page);
-  await page.clock.runFor(2000);
-  const expiredEnd = await read(page);
-  const afterExpiry = delta(expiredStart, expiredEnd);
+  const timeline: number[] = [];
+  for (let second = 0; second < 24; second += 1) {
+    const before = await read(page);
+    await page.clock.runFor(1000);
+    await page.waitForTimeout(60);
+    const after = await read(page);
+    timeline.push(after.rafRequests - before.rafRequests);
+  }
 
   await tap(540, 650);
   await page.clock.runFor(16);
@@ -136,7 +138,7 @@ try {
         afterResize,
         reposo2s: rest,
         conGotas: { ...animating, cuadrosSimulados: steps, nota: 'un pedido por cuadro dibujado' },
-        trasExpirar2s: afterExpiry,
+        pedidosPorSegundoTrasLaGota: timeline,
         fueraDeVista2s: outOfView,
         paginaOculta2s: hidden,
       },
