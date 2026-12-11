@@ -69,26 +69,3 @@ float fbm4(vec2 p) {
   }
   return sum;
 }
-
-vec4 cellular(vec2 x) {
-  vec2 cell = floor(x);
-  vec2 local = x - cell;
-  float f1 = 8.0;
-  float f2 = 8.0;
-  vec2 toNearest = vec2(0.0);
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 offset = vec2(float(i), float(j));
-      vec2 point = offset + 0.15 + 0.7 * hash22(cell + offset) - local;
-      float d = dot(point, point);
-      if (d < f1) {
-        f2 = f1;
-        f1 = d;
-        toNearest = point;
-      } else if (d < f2) {
-        f2 = d;
-      }
-    }
-  }
-  return vec4(sqrt(f1), sqrt(f2), toNearest);
-}

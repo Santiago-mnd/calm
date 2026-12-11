@@ -71,7 +71,7 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, float stoneCover) {
   float pool = pooling(css, 13.0);
   float streak = noise(vec2(p.x * 2.6, p.y * 38.0) + uNoiseOffset.xw);
   float brush = noise(vec2(css.x / 95.0, css.y / 2.6) + uNoiseOffset.zw) * 0.6 + noise(vec2(css.x / 40.0, css.y / 1.4) + 13.0) * 0.4;
-  float density = mix(uPuddleTone.x, uPuddleTone.y * 0.55, depth * 0.45) * (1.0 + 0.22 * pool + 0.12 * streak + 0.38 * brush);
+  float density = mix(uPuddleTone.x, uPuddleTone.y * 0.55, depth * 0.45) * (1.0 + 0.12 * pool + 0.12 * streak + 0.45 * brush);
   float innerSd = (0.62 - field + 0.3 * fbm3(p * vec2(3.4, 8.5) + 31.0) + 0.08 * noise(p * vec2(12.0, 34.0) + 7.0)) * 75.0;
   float innerWet = smoothstep(0.42, 0.58, 0.4 + 0.8 * noise(p * 4.2 + 17.0));
   Edge inner = washEdge(innerSd, innerWet, paper.valley, 0.25, css, 41.0);

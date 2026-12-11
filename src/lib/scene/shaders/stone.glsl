@@ -55,11 +55,11 @@ vec3 stonePigment(vec2 p, vec2 css, PaperSample paper, out float cover) {
   float mottle = noise(q * 6.5 + uNoiseOffset.wy);
   mat2 strokeTurn = mat2(0.9, -0.44, 0.44, 0.9);
   vec2 strokeSpace = strokeTurn * css + 30.0 * vec2(noise(q * 2.2 + 40.0), noise(q * 2.2 + 47.0));
-  float stroke = noise(strokeSpace * vec2(0.012, 0.11)) * 0.7 + noise(strokeSpace * vec2(0.035, 0.2) + 9.0) * 0.3;
+  float stroke = noise(strokeSpace * vec2(0.02, 0.2)) * 0.6 + noise(strokeSpace * vec2(0.05, 0.45) + 9.0) * 0.4;
 
   float shadeSide = planeSide(0, q) * unitPx;
   float topSide = smoothstep(-8.0, 14.0, -shadeSide);
-  float base = uStoneTone.x * (1.0 + 0.3 * pool + 0.15 * mottle);
+  float base = uStoneTone.x * (1.0 + 0.18 * pool + 0.1 * mottle + 0.3 * stroke);
   base += 0.08 * smoothstep(0.9, 0.15, q.y);
   float bounce = smoothstep(0.16, 0.0, -stoneSd(q) - 0.02) * smoothstep(0.05, 0.25, q.y) * smoothstep(0.7, 0.2, q.x);
   base *= 1.0 - uStoneTone.y * topSide * 0.7;
@@ -76,7 +76,8 @@ vec3 stonePigment(vec2 p, vec2 css, PaperSample paper, out float cover) {
     float sidePx = -planeSide(i, q) * unitPx;
     float wet = smoothstep(0.35, 0.65, style.x + 0.5 * noise(q * 2.0 + float(i) * 3.1 + 20.0));
     Edge edge = washEdge(sidePx, wet, paper.valley, 0.4, css, float(i) * 5.0 + 1.0);
-    float d = plane.w * (1.0 + 0.35 * noise(q * 3.2 + float(i) * 1.7) + 0.25 * pool + 0.35 * stroke);
+    float d = plane.w * (1.0 + 0.3 * noise(q * 3.2 + float(i) * 1.7) + 0.15 * pool + 0.5 * stroke);
+    d *= 1.0 - 0.6 * (1.0 - wet) * smoothstep(0.15, 0.4, stroke + (0.5 - paper.valley) * 0.3);
     k += stoneTint(d * (edge.cover + edge.rim * 0.9) * cover * lighten, style.z);
   }
 

@@ -43,7 +43,7 @@ PaperSample paperAt(vec2 css) {
   paper.slope = slope * uPaperTooth.y;
   paper.valley = smoothstep(0.22, -0.32, height);
   paper.fiber = fiber * uPaperTooth.w;
-  paper.grain = noise(css * 0.6 + uPaperLight.zw) * 0.65 + noise(css * 0.3 - uPaperLight.wz) * 0.35;
+  paper.grain = noise(css * vec2(0.22, 0.75) + uPaperLight.zw) * 0.6 + noise(css * vec2(0.12, 0.38) - uPaperLight.wz) * 0.4;
   return paper;
 }
 

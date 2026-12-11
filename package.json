@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "astro dev --host 127.0.0.1",
     "build": "astro build",
-    "preview": "astro preview --host 127.0.0.1",
+    "preview": "node scripts/serve.ts",
     "check": "astro check && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test"
@@ -27,6 +27,7 @@
     "@astrojs/check": "0.9.12",
     "@playwright/test": "1.65.0",
     "@types/node": "24.19.5",
+    "sharp": "0.35.6",
     "typescript": "6.0.3",
     "vitest": "5.1.2"
   }

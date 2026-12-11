@@ -5,11 +5,11 @@ struct Edge {
 
 Edge washEdge(float sdPx, float wet, float valley, float dryBrush, vec2 css, float salt) {
   float dry = 1.0 - wet;
-  float feather = wet * fbm3(css / 11.0 + salt) * 15.0;
-  float soft = mix(1.1, 24.0, wet);
+  float feather = wet * (fbm3(css / 9.0 + salt) * 12.0 + fbm3(css / 34.0 + salt * 1.7) * 14.0);
+  float soft = mix(1.1, 11.0, wet);
   float band = smoothstep(-16.0, 0.0, sdPx);
-  float drag = noise(vec2(css.x / 26.0, css.y / 3.2) + salt);
-  float skip = dry * dryBrush * band * ((0.55 - valley) * 6.0 + max(drag, 0.0) * 16.0);
+  float drag = noise(vec2(css.x / 42.0 + 0.08 * css.y, css.y / 2.3) + salt);
+  float skip = dry * dryBrush * band * ((0.55 - valley) * 8.0 + max(drag, 0.0) * 11.0);
   float d = sdPx + feather + skip;
   Edge edge;
   edge.cover = 1.0 - smoothstep(-soft * 0.5, soft * 0.5, d);
