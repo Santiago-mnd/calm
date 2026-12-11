@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.astro/
+.wrangler/
+.env
+.env.*
+test-results/
+playwright-report/
+coverage/
+.DS_Store
