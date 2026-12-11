@@ -600,6 +600,14 @@ function createAmbient(deps) {
 		}
 	};
 }
+// src/lib/audio/volume.ts
+const volumeTuning = {
+	exponent: 2,
+	glideSeconds: .04
+};
+function volumeToGain(level) {
+	return unit(level, 0) ** volumeTuning.exponent;
+}
 // src/lib/audio/engine.ts
 const defaultLimiter = {
 	threshold: -3,
@@ -650,6 +658,7 @@ function createEngine(options) {
 	let context = null;
 	let master = null;
 	let state = "off";
+	let volume = 1;
 	let failure = null;
 	let wanted = false;
 	let starting = false;
@@ -692,13 +701,25 @@ function createEngine(options) {
 		if (hidden || !context || context.state !== "running") return "interrupted";
 		return "on";
 	}
+	function targetLevel() {
+		return masterLevel * volumeToGain(volume);
+	}
+	function glideMaster() {
+		if (!context || !master) return;
+		const param = master.gain;
+		const now = context.currentTime;
+		const current = param.value;
+		param.cancelScheduledValues(now);
+		param.setValueAtTime(current, now);
+		param.linearRampToValueAtTime(targetLevel(), now + volumeTuning.glideSeconds);
+	}
 	function setLevel(previous, next) {
 		if (!context || !master) return;
 		const now = context.currentTime;
 		if (next === "on") {
 			clearSuspendTimer();
 			master.gain.cancelScheduledValues(now);
-			master.gain.setTargetAtTime(masterLevel, now, engineTuning.fadeInSeconds);
+			master.gain.setTargetAtTime(targetLevel(), now, engineTuning.fadeInSeconds);
 			return;
 		}
 		if (previous === "on") {
@@ -820,11 +841,21 @@ function createEngine(options) {
 		get context() {
 			return context;
 		},
+		get volume() {
+			return volume;
+		},
 		subscribe(listener) {
 			listeners.add(listener);
 			return () => {
 				listeners.delete(listener);
 			};
+		},
+		setVolume(level) {
+			if (destroyed) return;
+			const next = unit(level, volume);
+			if (next === volume) return;
+			volume = next;
+			if (state === "on") glideMaster();
 		},
 		toggle() {
 			if (destroyed) return;
@@ -897,7 +928,11 @@ function createAudio(options = {}) {
 		get failure() {
 			return engine.failure;
 		},
+		get volume() {
+			return engine.volume;
+		},
 		subscribe: engine.subscribe,
+		setVolume: engine.setVolume,
 		toggle: engine.toggle,
 		drop(event) {
 			if (engine.state !== "on" || !player) return false;
@@ -911,4 +946,4 @@ function createAudio(options = {}) {
 		}
 	};
 }
-export { createAudio, defaultVoiceLimits };
+export { createAudio, defaultVoiceLimits, volumeToGain };

@@ -49,7 +49,11 @@ export function createAudio(options: AudioOptions = {}): AudioApi {
     get failure(): AudioFailure | null {
       return engine.failure;
     },
+    get volume(): number {
+      return engine.volume;
+    },
     subscribe: engine.subscribe,
+    setVolume: engine.setVolume,
     toggle: engine.toggle,
     drop(event: DropEvent): boolean {
       if (engine.state !== 'on' || !player) return false;
@@ -69,3 +73,4 @@ export type { LimiterSettings } from './engine';
 export type { AudioApi, AudioFailure, AudioState, DropEvent } from './types';
 export type { StealPolicy, VoiceLimits } from './voices';
 export { defaultVoiceLimits } from './voices';
+export { volumeToGain } from './volume';

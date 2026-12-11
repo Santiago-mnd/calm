@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEngine, defaultLimiter, engineTuning } from '../../../src/lib/audio/engine';
 import type { Engine, EngineOptions } from '../../../src/lib/audio/engine';
 import type { AudioState } from '../../../src/lib/audio/types';
+import { volumeToGain, volumeTuning } from '../../../src/lib/audio/volume';
 import { FakeAudioContext, FakeVisibility, asContext, settle } from './fake-audio';
 
 interface Harness {
@@ -184,6 +185,191 @@ describe('estados del motor', () => {
     const ramp = master?.gain.last('setTargetAtTime');
     expect(ramp?.[1]).toBe(engineTuning.masterLevel);
     expect(ramp?.[3]).toBe(engineTuning.fadeInSeconds);
+  });
+});
+
+describe('volumen', () => {
+  it('arranca en 1 y sonando deja la ganancia maestra en el nivel de siempre', async () => {
+    const { engine, fake } = harness();
+    expect(engine.volume).toBe(1);
+    engine.toggle();
+    await settle();
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBe(engineTuning.masterLevel);
+  });
+
+  it('apagado se guarda sin crear contexto ni tocar la ganancia', () => {
+    const { engine, fake, created } = harness();
+    engine.setVolume(0.4);
+    expect(engine.volume).toBe(0.4);
+    expect(created()).toBe(0);
+    expect(fake.gains).toHaveLength(0);
+  });
+
+  it('lo guardado con el sonido apagado se aplica al encender', async () => {
+    const { engine, fake } = harness();
+    engine.setVolume(0.5);
+    engine.toggle();
+    await settle();
+    const ramp = fake.gains[0]?.gain.last('setTargetAtTime');
+    expect(ramp?.[1]).toBeCloseTo(engineTuning.masterLevel * volumeToGain(0.5));
+    expect(ramp?.[3]).toBe(engineTuning.fadeInSeconds);
+  });
+
+  it('mientras carga se guarda y la ganancia sigue en cero hasta que suena', async () => {
+    const { engine, fake, release } = harness({}, true);
+    engine.toggle();
+    engine.setVolume(0.25);
+    const master = fake.gains[0];
+    expect(engine.state).toBe('loading');
+    expect(master?.gain.last('linearRampToValueAtTime')).toBeUndefined();
+    expect(master?.gain.last('setTargetAtTime')).toBeUndefined();
+    release();
+    await settle();
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * 0.0625);
+  });
+
+  it('sonando mueve la ganancia con una rampa corta que parte del valor actual', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    const master = fake.gains[0];
+    fake.currentTime = 2;
+    if (master) master.gain.value = 0.31;
+    engine.setVolume(0.5);
+    const calls = master?.gain.calls.slice(-3);
+    expect(calls?.[0]).toEqual(['cancelScheduledValues', 2]);
+    expect(calls?.[1]).toEqual(['setValueAtTime', 0.31, 2]);
+    expect(calls?.[2]?.[0]).toBe('linearRampToValueAtTime');
+    expect(calls?.[2]?.[1]).toBeCloseTo(engineTuning.masterLevel * 0.25);
+    expect(calls?.[2]?.[2]).toBeCloseTo(2 + volumeTuning.glideSeconds);
+    expect(volumeTuning.glideSeconds).toBeLessThanOrEqual(0.1);
+    expect(volumeTuning.glideSeconds).toBeGreaterThanOrEqual(0.02);
+  });
+
+  it('en cero la rampa termina en silencio exacto y al subir regresa', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    const master = fake.gains[0];
+    engine.setVolume(0);
+    expect(master?.gain.last('linearRampToValueAtTime')?.[1]).toBe(0);
+    engine.setVolume(1);
+    expect(master?.gain.last('linearRampToValueAtTime')?.[1]).toBe(engineTuning.masterLevel);
+  });
+
+  it('cada movimiento del deslizador parte de donde iba el anterior', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    const master = fake.gains[0];
+    const before = master?.gain.calls.length ?? 0;
+    for (const level of [0.9, 0.8, 0.7]) engine.setVolume(level);
+    const added = master?.gain.calls.slice(before) ?? [];
+    expect(added.map((call) => call[0])).toEqual([
+      'cancelScheduledValues',
+      'setValueAtTime',
+      'linearRampToValueAtTime',
+      'cancelScheduledValues',
+      'setValueAtTime',
+      'linearRampToValueAtTime',
+      'cancelScheduledValues',
+      'setValueAtTime',
+      'linearRampToValueAtTime',
+    ]);
+  });
+
+  it('acota lo que se salga de 0 a 1 e ignora lo que no es número', async () => {
+    const { engine } = harness();
+    engine.setVolume(2);
+    expect(engine.volume).toBe(1);
+    engine.setVolume(-1);
+    expect(engine.volume).toBe(0);
+    engine.setVolume(0.6);
+    engine.setVolume(Number.NaN);
+    expect(engine.volume).toBe(0.6);
+    engine.setVolume(Number.POSITIVE_INFINITY);
+    expect(engine.volume).toBe(0.6);
+  });
+
+  it('un valor repetido no programa nada nuevo', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    engine.setVolume(0.7);
+    const count = fake.gains[0]?.gain.calls.length;
+    engine.setVolume(0.7);
+    expect(fake.gains[0]?.gain.calls.length).toBe(count);
+  });
+
+  it('no avisa a los suscriptores: el estado no cambia', async () => {
+    const { engine, states } = harness();
+    engine.toggle();
+    await settle();
+    const seen = states.length;
+    engine.setVolume(0.3);
+    expect(states).toHaveLength(seen);
+  });
+
+  it('interrumpido se guarda y, al volver, suena con el nivel nuevo', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'reject';
+    fake.setState('interrupted');
+    await settle();
+    expect(engine.state).toBe('interrupted');
+    const master = fake.gains[0];
+    const calls = master?.gain.calls.length;
+    engine.setVolume(0.5);
+    expect(master?.gain.calls.length).toBe(calls);
+    fake.setState('running');
+    expect(engine.state).toBe('on');
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * 0.25);
+  });
+
+  it('apagar baja a cero sin importar el volumen, y encender conserva el elegido', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    engine.setVolume(0.5);
+    engine.toggle();
+    const master = fake.gains[0];
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBe(0);
+    engine.setVolume(0.75);
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBe(0);
+    engine.toggle();
+    await settle();
+    expect(engine.volume).toBe(0.75);
+    expect(master?.gain.last('setTargetAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * volumeToGain(0.75));
+  });
+
+  it('respeta un nivel maestro distinto como techo', async () => {
+    const { engine, fake } = harness({ masterLevel: 0.5 });
+    engine.toggle();
+    await settle();
+    engine.setVolume(0.5);
+    expect(fake.gains[0]?.gain.last('linearRampToValueAtTime')?.[1]).toBeCloseTo(0.125);
+  });
+
+  it('el volumen mueve la ganancia maestra y deja el limitador en la cadena', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    engine.setVolume(0.2);
+    expect(fake.gains[0]?.outputs).toEqual([fake.compressors[0]]);
+    expect(fake.compressors[0]?.outputs).toEqual([fake.destination]);
+    expect(fake.compressors[0]?.threshold.value).toBe(defaultLimiter.threshold);
+    expect(fake.compressors[0]?.threshold.calls).toEqual([]);
+  });
+
+  it('destruido no hace nada y no falla', async () => {
+    const { engine } = harness();
+    engine.toggle();
+    await settle();
+    engine.setVolume(0.4);
+    engine.destroy();
+    expect(() => engine.setVolume(0.9)).not.toThrow();
+    expect(engine.volume).toBe(0.4);
   });
 });
 

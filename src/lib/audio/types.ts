@@ -16,7 +16,9 @@ export interface DropEvent {
 export interface AudioApi {
   readonly state: AudioState;
   readonly failure: AudioFailure | null;
+  readonly volume: number;
   subscribe(listener: (state: AudioState) => void): () => void;
+  setVolume(level: number): void;
   toggle(): void;
   drop(event: DropEvent): boolean;
   destroy(): void;

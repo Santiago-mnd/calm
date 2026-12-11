@@ -1,4 +1,6 @@
+import { unit } from './dsp';
 import type { AudioFailure, AudioState } from './types';
+import { volumeToGain, volumeTuning } from './volume';
 
 export interface LimiterSettings {
   threshold: number;
@@ -46,7 +48,9 @@ export interface Engine {
   readonly state: AudioState;
   readonly failure: AudioFailure | null;
   readonly context: AudioContext | null;
+  readonly volume: number;
   subscribe(listener: (state: AudioState) => void): () => void;
+  setVolume(level: number): void;
   toggle(): void;
   destroy(): void;
 }
@@ -93,6 +97,7 @@ export function createEngine(options: EngineOptions): Engine {
   let context: AudioContext | null = null;
   let master: GainNode | null = null;
   let state: AudioState = 'off';
+  let volume = 1;
   let failure: AudioFailure | null = null;
   let wanted = false;
   let starting = false;
@@ -142,13 +147,27 @@ export function createEngine(options: EngineOptions): Engine {
     return 'on';
   }
 
+  function targetLevel(): number {
+    return masterLevel * volumeToGain(volume);
+  }
+
+  function glideMaster(): void {
+    if (!context || !master) return;
+    const param = master.gain;
+    const now = context.currentTime;
+    const current = param.value;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(current, now);
+    param.linearRampToValueAtTime(targetLevel(), now + volumeTuning.glideSeconds);
+  }
+
   function setLevel(previous: AudioState, next: AudioState): void {
     if (!context || !master) return;
     const now = context.currentTime;
     if (next === 'on') {
       clearSuspendTimer();
       master.gain.cancelScheduledValues(now);
-      master.gain.setTargetAtTime(masterLevel, now, engineTuning.fadeInSeconds);
+      master.gain.setTargetAtTime(targetLevel(), now, engineTuning.fadeInSeconds);
       return;
     }
     if (previous === 'on') {
@@ -289,11 +308,21 @@ export function createEngine(options: EngineOptions): Engine {
     get context(): AudioContext | null {
       return context;
     },
+    get volume(): number {
+      return volume;
+    },
     subscribe(listener: Listener): () => void {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
+    },
+    setVolume(level: number): void {
+      if (destroyed) return;
+      const next = unit(level, volume);
+      if (next === volume) return;
+      volume = next;
+      if (state === 'on') glideMaster();
     },
     toggle(): void {
       if (destroyed) return;

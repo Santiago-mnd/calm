@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAudio } from '../../../src/lib/audio';
 import type { AudioOptions } from '../../../src/lib/audio';
 import { engineTuning } from '../../../src/lib/audio/engine';
+import { volumeToGain } from '../../../src/lib/audio/volume';
 import type { AudioState } from '../../../src/lib/audio/types';
 import { FakeAudioContext, FakeSource, FakeVisibility, asContext, seeded, settle } from './fake-audio';
 
@@ -185,6 +186,43 @@ describe('createAudio', () => {
     expect(audio.state).toBe('off');
     expect(audio.failure).toBe('unavailable');
     expect(states).toEqual(['off']);
+  });
+
+  it('expone el volumen: arranca en 1, se guarda apagado y se aplica al encender', async () => {
+    const { audio, fake } = setup();
+    expect(audio.volume).toBe(1);
+    audio.setVolume(0.5);
+    expect(audio.volume).toBe(0.5);
+    expect(fake.gains).toHaveLength(0);
+    audio.toggle();
+    for (let turn = 0; turn < 40 && audio.state !== 'on'; turn += 1) await settle();
+    expect(audio.state).toBe('on');
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * 0.25);
+  });
+
+  it('sonando, el volumen mueve la ganancia maestra y las gotas siguen sonando', async () => {
+    const { audio, fake, now } = setup({ voices: { minIntervalSeconds: 0.01 } });
+    audio.toggle();
+    for (let turn = 0; turn < 40 && audio.state !== 'on'; turn += 1) await settle();
+    audio.setVolume(0.3);
+    expect(fake.gains[0]?.gain.last('linearRampToValueAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * 0.09);
+    now.value = 100;
+    expect(audio.drop(dropEvent({ timeMs: 100 }))).toBe(true);
+    audio.setVolume(0);
+    expect(fake.gains[0]?.gain.last('linearRampToValueAtTime')?.[1]).toBe(0);
+    expect(audio.state).toBe('on');
+  });
+
+  it('un audio nuevo puede recibir el volumen de otro antes de encender', async () => {
+    const first = setup();
+    first.audio.setVolume(0.35);
+    first.audio.destroy();
+    const second = setup();
+    second.audio.setVolume(first.audio.volume);
+    expect(second.audio.volume).toBe(0.35);
+    second.audio.toggle();
+    for (let turn = 0; turn < 40 && second.audio.state !== 'on'; turn += 1) await settle();
+    expect(second.fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBeCloseTo(engineTuning.masterLevel * volumeToGain(0.35));
   });
 
   it('con las dependencias por defecto usa AudioContext, el reloj y el hilo del navegador', async () => {
