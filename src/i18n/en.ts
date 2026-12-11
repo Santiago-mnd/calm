@@ -7,13 +7,14 @@ export const en: Copy = {
   ogLocale: 'en_US',
   siteName: 'Calm',
   meta: {
-    title: 'Calm · Wet ground',
-    description: 'Calm is a moving watercolor about the stillness that remains after the rain.',
+    title: 'Calm · Wet earth',
+    description: 'Calm is an abstract watercolor that moves in the browser. After the rain, a wet stone, cloudy reflections, and falling drops fill the scene.',
   },
   actII: {
-    heading: 'II. Wet ground',
-    description: 'A wet stone beside a puddle. The water holds the grey of the overcast sky and reflects it.',
-    posterAlt: 'Grey watercolor on light paper: a stone on the right and a puddle spreading to the left.',
+    heading: 'II. Wet earth',
+    description:
+      'A wet stone sits beside a puddle that holds the cloudy sky. Falling drops open rings in the water, shifting the reflection and watercolor wash. The cursor or a tap adds drops, and with sound enabled, each drop is heard from its place in stereo.',
+    posterAlt: 'On warm, textured paper, a gray stone enters from the right beside a pale, irregular puddle. The stone is reflected in the water.',
   },
   controls: {
     label: 'Controls',
@@ -25,9 +26,9 @@ export const en: Copy = {
   },
   notFound: {
     title: 'Calm · Page not found',
-    description: 'This page does not exist in Calm.',
+    description: 'This page could not be found, but you can return to Calm.',
     heading: 'We could not find this page.',
-    body: 'The address does not lead anywhere in Calm.',
+    body: 'The address does not lead to a page in Calm.',
     back: 'Back to Calm',
   },
 };
