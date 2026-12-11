@@ -51,9 +51,9 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 | Quién | Qué |
 |---|---|
 | Owner | Decide en cada compuerta, prueba en su teléfono y mergea |
-| Claude Opus (coordinador) | Escribe los encargos, revisa contra `DIRECTION.md` y `PLAN.md`, mantiene este archivo e `INFRA.md` |
-| Claude Opus (builder) | Implementa con encargos cerrados y reporta con mediciones |
-| Fable | Refina lo artístico: papel, granulación, bordes, agua y gota |
+| Claude Opus (arquitecto) | Escribe los encargos, revisa los reportes y decide con el owner. No mete código (owner, 11-dic-2026) |
+| Builders Sonnet 5.5 xhigh | Implementan con encargos cerrados y reportan con mediciones. Son los únicos que escriben código |
+| Fable | Director artístico: revisa capturas y escribe notas concretas para el builder. Toca código solo si es muy necesario (owner, 11-dic-2026) |
 | Codex | Revisión técnica independiente en solo lectura, y textos ES y EN con Sol |
 
 ## Comandos
