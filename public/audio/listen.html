@@ -57,10 +57,11 @@
     <p id="status" role="status">Estado: apagado.</p>
     <label>Ambiente
       <select id="ambient">
-        <option value="procedural">Procedural (goteo lejano y agua que escurre)</option>
-        <option value="recording">Grabación CC0 candidata (water trickle, FractalStudios)</option>
+        <option value="procedural">Generado: procedural, goteo lejano y agua que escurre</option>
+        <option value="recording">Grabado: arroyuelo CC0 de FractalStudios</option>
       </select>
     </label>
+    <p class="note">El ambiente se cambia en caliente, con el sonido encendido y con fundido cruzado de 1.5 s. La grabación se descarga solo al elegirla y con el sonido encendido.</p>
   </section>
 
   <section aria-labelledby="drops-title">
@@ -83,7 +84,7 @@
         <option value="reject">Descartar la nueva</option>
       </select>
     </label>
-    <p class="note">Al cambiar un límite o el ambiente se vuelve a crear el audio y queda apagado. El volumen se conserva.</p>
+    <p class="note">Al cambiar un límite se vuelve a crear el audio y queda apagado. El volumen y el ambiente elegido se conservan.</p>
   </section>
 
   <section aria-labelledby="count-title">
@@ -92,7 +93,10 @@
       <dt>Pedidas</dt><dd><output id="asked">0</output></dd>
       <dt>Sonaron</dt><dd><output id="played">0</output></dd>
       <dt>Descartadas</dt><dd><output id="skipped">0</output></dd>
-      <dt>Ambiente</dt><dd><output id="source">sin cargar</output></dd>
+      <dt>Ambiente elegido</dt><dd><output id="ambient-selected">procedural</output></dd>
+      <dt>Ambiente que suena</dt><dd><output id="ambient-playing">ninguno</output></dd>
+      <dt>Descargando la grabación</dt><dd><output id="ambient-pending">no</output></dd>
+      <dt>La grabación falló</dt><dd><output id="ambient-failed">no</output></dd>
     </dl>
     <button id="reset" type="button">Reiniciar la cuenta</button>
   </section>
@@ -116,8 +120,14 @@ const counters = {
   asked: document.getElementById('asked'),
   played: document.getElementById('played'),
   skipped: document.getElementById('skipped'),
-  source: document.getElementById('source'),
 };
+const ambientOutputs = {
+  selected: document.getElementById('ambient-selected'),
+  playing: document.getElementById('ambient-playing'),
+  pending: document.getElementById('ambient-pending'),
+  failed: document.getElementById('ambient-failed'),
+};
+const kindNames = { procedural: 'procedural', recording: 'grabación' };
 const fields = {
   ambient: document.getElementById('ambient'),
   voices: document.getElementById('voices'),
@@ -126,6 +136,7 @@ const fields = {
 };
 
 let audio = null;
+let selectedAmbient = 'procedural';
 let asked = 0;
 let played = 0;
 let timers = [];
@@ -135,6 +146,17 @@ function render() {
   toggle.setAttribute('aria-pressed', String(state !== 'off'));
   toggle.textContent = state === 'off' ? 'Encender sonido' : 'Apagar sonido';
   status.textContent = audio.failure ? 'Estado: apagado. El sonido no está disponible en este navegador.' : 'Estado: ' + labels[state] + '.';
+  renderAmbient();
+}
+
+function renderAmbient() {
+  const ambient = audio.ambient;
+  selectedAmbient = ambient.selected;
+  fields.ambient.value = ambient.selected;
+  ambientOutputs.selected.textContent = kindNames[ambient.selected];
+  ambientOutputs.playing.textContent = ambient.playing ? kindNames[ambient.playing] : 'ninguno';
+  ambientOutputs.pending.textContent = ambient.pending ? 'sí' : 'no';
+  ambientOutputs.failed.textContent = ambient.failed ? 'sí' : 'no';
 }
 
 function volumeLevel() {
@@ -152,20 +174,11 @@ function renderCounts() {
   counters.skipped.textContent = String(asked - played);
 }
 
-function ambientConfig() {
-  if (fields.ambient.value === 'recording') {
-    counters.source.textContent = 'grabación (con respaldo procedural)';
-    return { kind: 'recording', urls: ['./ambient-trickle.m4a', './ambient-trickle.mp3'] };
-  }
-  counters.source.textContent = 'procedural';
-  return { kind: 'procedural' };
-}
-
 function create() {
   clearTimers();
   if (audio) audio.destroy();
   audio = createAudio({
-    ambient: ambientConfig(),
+    ambient: { recording: { urls: ['./ambient-trickle.m4a', './ambient-trickle.mp3'] } },
     voices: {
       maxVoices: Math.max(1, Number(fields.voices.value) || 5),
       minIntervalSeconds: Math.max(0, Number(fields.interval.value) || 0) / 1000,
@@ -173,6 +186,7 @@ function create() {
     },
   });
   audio.setVolume(volumeLevel());
+  audio.setAmbient(selectedAmbient);
   audio.subscribe(render);
   render();
 }
@@ -213,7 +227,8 @@ document.getElementById('reset').addEventListener('click', () => {
   played = 0;
   renderCounts();
 });
-for (const field of Object.values(fields)) field.addEventListener('change', create);
+fields.ambient.addEventListener('change', () => audio.setAmbient(fields.ambient.value));
+for (const field of [fields.voices, fields.interval, fields.steal]) field.addEventListener('change', create);
 
 renderVolume();
 create();

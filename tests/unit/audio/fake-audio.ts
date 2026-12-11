@@ -262,3 +262,50 @@ export function seeded(seed: number): () => number {
     return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+export interface FetchProbe {
+  fetch: typeof fetch;
+  calls: string[];
+  signals: Array<AbortSignal | undefined>;
+  readonly waiting: number;
+  respond(status?: number): void;
+  fail(): void;
+}
+
+export function createFetchProbe(ignoreAbort = false): FetchProbe {
+  const calls: string[] = [];
+  const signals: Array<AbortSignal | undefined> = [];
+  const queue: Array<{ resolve: (response: Response) => void; reject: (error: Error) => void }> = [];
+  const probe: FetchProbe = {
+    calls,
+    signals,
+    get waiting(): number {
+      return queue.length;
+    },
+    fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(String(input));
+      signals.push(init?.signal ?? undefined);
+      return new Promise<Response>((resolve, reject) => {
+        const entry = { resolve, reject };
+        queue.push(entry);
+        if (!ignoreAbort) init?.signal?.addEventListener('abort', () => {
+          const position = queue.indexOf(entry);
+          if (position >= 0) queue.splice(position, 1);
+          reject(new Error('petición cancelada'));
+        });
+      });
+    }) as typeof fetch,
+    respond(status = 200): void {
+      const entry = queue.shift();
+      entry?.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+      } as unknown as Response);
+    },
+    fail(): void {
+      queue.shift()?.reject(new Error('sin red'));
+    },
+  };
+  return probe;
+}

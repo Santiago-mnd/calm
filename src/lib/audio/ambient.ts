@@ -1,20 +1,34 @@
-import { TAU, between, equalPowerPan, logBetween, lowpass, makeSeamlessLoop, normalizeChannels, onePole, rmsOf, spread } from './dsp';
+import { TAU, between, clamp, equalPowerPan, logBetween, lowpass, makeSeamlessLoop, normalizeChannels, onePole, rmsOf, spread } from './dsp';
 import { bubbleDamping, describeDrop, synthesizeDrop } from './drops';
-import type { Random } from './types';
+import type { AmbientKind, AmbientStatus, Random } from './types';
 
-export type AmbientConfig =
-  | { kind: 'procedural'; loopSeconds?: number; crossfadeSeconds?: number }
-  | { kind: 'recording'; urls: string[]; crossfadeSeconds?: number };
+export interface ProceduralConfig {
+  loopSeconds?: number;
+  crossfadeSeconds?: number;
+}
 
-export type AmbientSource = 'procedural' | 'recording' | 'fallback';
+export interface RecordingConfig {
+  urls?: readonly string[];
+  crossfadeSeconds?: number;
+}
+
+export interface AmbientConfig {
+  procedural?: ProceduralConfig;
+  recording?: RecordingConfig;
+  blendSeconds?: number;
+}
+
+export const defaultRecordingUrls: readonly string[] = ['/audio/ambient-trickle.m4a', '/audio/ambient-trickle.mp3'];
 
 export const ambientTuning = {
   bedSampleRate: 22050,
   loopSeconds: 16,
   crossfadeSeconds: 2.5,
+  blendSeconds: 1.5,
+  blendSteps: 32,
+  recordingTimeoutMs: 10000,
   targetRms: 0.03,
   ceiling: 0.8,
-  level: 1,
   murmurShare: 0.3,
   grainShare: 0.35,
   dropShare: 0.35,
@@ -27,12 +41,16 @@ export interface AmbientDeps {
   random: Random;
   fetch?: typeof fetch;
   yieldToMain?: () => Promise<void>;
+  recordingTimeoutMs?: number;
+  onChange?: () => void;
 }
 
 export interface Ambient {
-  readonly source: AmbientSource | null;
+  readonly status: AmbientStatus;
   load(context: AudioContext): Promise<void>;
   start(context: AudioContext, destination: AudioNode): void;
+  setSounding(sounding: boolean): void;
+  select(kind: AmbientKind): void;
   destroy(): void;
 }
 
@@ -206,28 +224,136 @@ function decode(context: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> 
   });
 }
 
+interface Layer {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+}
+
+interface Blend {
+  start: number;
+  duration: number;
+  from: number;
+  to: number;
+}
+
+const layerCurves: Record<AmbientKind, (position: number) => number> = {
+  procedural: (position) => Math.cos((position * Math.PI) / 2),
+  recording: (position) => Math.sin((position * Math.PI) / 2),
+};
+
+const positions: Record<AmbientKind, number> = { procedural: 0, recording: 1 };
+
 export function createAmbient(deps: AmbientDeps): Ambient {
   const yieldToMain = deps.yieldToMain ?? defaultYield;
-  let buffer: AudioBuffer | null = null;
-  let loading: Promise<void> | null = null;
-  let node: AudioBufferSourceNode | null = null;
-  let gain: GainNode | null = null;
-  let source: AmbientSource | null = null;
-  let aborter: AbortController | null = null;
+  const proceduralConfig = deps.config.procedural ?? {};
+  const recordingConfig = deps.config.recording ?? {};
+  const urls = recordingConfig.urls ?? defaultRecordingUrls;
+  const blendSeconds = Math.max(0, deps.config.blendSeconds ?? ambientTuning.blendSeconds);
+  const timeoutMs = deps.recordingTimeoutMs ?? ambientTuning.recordingTimeoutMs;
 
-  async function loadRecording(context: AudioContext, urls: string[], crossfadeSeconds: number): Promise<AudioBuffer | null> {
+  const buffers: Record<AmbientKind, AudioBuffer | null> = { procedural: null, recording: null };
+  const layers: Record<AmbientKind, Layer | null> = { procedural: null, recording: null };
+  let context: AudioContext | null = null;
+  let destination: AudioNode | null = null;
+  let loading: Promise<void> | null = null;
+  let status: AmbientStatus = { selected: 'procedural', playing: null, pending: false, failed: false };
+  let selected: AmbientKind = 'procedural';
+  let target: AmbientKind = 'procedural';
+  let blend: Blend = { start: 0, duration: 0, from: 0, to: 0 };
+  let started = false;
+  let sounding = false;
+  let failed = false;
+  let inFlight = false;
+  let attempt = 0;
+  let aborter: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
+
+  function refresh(): void {
+    const playing = sounding && started ? target : null;
+    const pending = selected === 'recording' && inFlight;
+    if (status.selected === selected && status.playing === playing && status.pending === pending && status.failed === failed) return;
+    status = { selected, playing, pending, failed };
+    deps.onChange?.();
+  }
+
+  function clearTimer(): void {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  }
+
+  function positionAt(time: number): number {
+    if (blend.duration <= 0) return blend.to;
+    const progress = clamp((time - blend.start) / blend.duration, 0, 1);
+    return blend.from + (blend.to - blend.from) * progress;
+  }
+
+  function createLayer(kind: AmbientKind, current: AudioContext, output: AudioNode, level: number): Layer | null {
+    const buffer = buffers[kind];
+    if (!buffer) return null;
+    const gain = current.createGain();
+    gain.gain.value = level;
+    const source = current.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    source.connect(gain);
+    gain.connect(output);
+    source.start();
+    const layer = { source, gain };
+    layers[kind] = layer;
+    return layer;
+  }
+
+  function shapeGain(param: AudioParam, kind: AmbientKind, from: number, to: number, now: number, duration: number): void {
+    const curve = layerCurves[kind];
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(curve(from), now);
+    if (duration <= 0) {
+      param.setValueAtTime(curve(to), now);
+      return;
+    }
+    const steps = Math.max(4, Math.ceil(ambientTuning.blendSteps * Math.abs(to - from)));
+    for (let step = 1; step <= steps; step += 1) {
+      const amount = step / steps;
+      param.linearRampToValueAtTime(curve(from + (to - from) * amount), now + duration * amount);
+    }
+  }
+
+  function blendTo(kind: AmbientKind): void {
+    if (!context || !destination) return;
+    const now = context.currentTime;
+    const from = positionAt(now);
+    const to = positions[kind];
+    const duration = blendSeconds * Math.abs(to - from);
+    const incoming = layers[kind] ?? createLayer(kind, context, destination, layerCurves[kind](from));
+    const outgoingKind: AmbientKind = kind === 'recording' ? 'procedural' : 'recording';
+    const outgoing = layers[outgoingKind];
+    if (!incoming) return;
+    shapeGain(incoming.gain.gain, kind, from, to, now, duration);
+    if (outgoing) shapeGain(outgoing.gain.gain, outgoingKind, from, to, now, duration);
+    blend = { start: now, duration, from, to };
+    target = kind;
+  }
+
+  function retarget(): void {
+    if (!started || !sounding) return;
+    const desired: AmbientKind = selected === 'recording' && buffers.recording ? 'recording' : 'procedural';
+    if (desired !== target) blendTo(desired);
+  }
+
+  async function loadRecording(current: AudioContext, signal: AbortSignal | null): Promise<AudioBuffer | null> {
     const request = deps.fetch ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : null);
     if (!request) return null;
-    aborter = typeof AbortController === 'function' ? new AbortController() : null;
     for (const url of urls) {
+      if (signal?.aborted) return null;
       try {
-        const response = await request(url, aborter ? { signal: aborter.signal } : {});
+        const response = await request(url, signal ? { signal } : {});
         if (!response.ok) continue;
-        const decoded = await decode(context, await response.arrayBuffer());
+        const decoded = await decode(current, await response.arrayBuffer());
         const channels = Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index).slice());
-        const looped = makeSeamlessLoop(channels, Math.floor(crossfadeSeconds * decoded.sampleRate));
+        const looped = makeSeamlessLoop(channels, Math.floor((recordingConfig.crossfadeSeconds ?? ambientTuning.crossfadeSeconds) * decoded.sampleRate));
         normalizeChannels(looped, ambientTuning.targetRms, ambientTuning.ceiling);
-        return toBuffer(context, looped, decoded.sampleRate);
+        return toBuffer(current, looped, decoded.sampleRate);
       } catch {
         continue;
       }
@@ -235,61 +361,105 @@ export function createAmbient(deps: AmbientDeps): Ambient {
     return null;
   }
 
-  async function build(context: AudioContext): Promise<void> {
-    const config = deps.config;
-    if (config.kind === 'recording') {
-      const recorded = await loadRecording(context, config.urls, config.crossfadeSeconds ?? ambientTuning.crossfadeSeconds);
-      if (recorded) {
-        buffer = recorded;
-        source = 'recording';
-        return;
-      }
+  function conclude(mine: number, buffer: AudioBuffer | null): void {
+    if (destroyed || mine !== attempt || !inFlight) return;
+    clearTimer();
+    inFlight = false;
+    aborter = null;
+    if (buffer) {
+      buffers.recording = buffer;
+    } else if (selected === 'recording') {
+      selected = 'procedural';
+      failed = true;
     }
-    const procedural = config.kind === 'procedural' ? config : null;
+    retarget();
+    refresh();
+  }
+
+  function ensureDownload(): void {
+    if (destroyed || !sounding || !context || selected !== 'recording' || buffers.recording || inFlight) return;
+    attempt += 1;
+    const mine = attempt;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    inFlight = true;
+    aborter = controller;
+    timer = setTimeout(() => {
+      controller?.abort();
+      conclude(mine, null);
+    }, timeoutMs);
+    loadRecording(context, controller?.signal ?? null).then(
+      (buffer) => conclude(mine, buffer),
+      () => conclude(mine, null),
+    );
+  }
+
+  async function renderBed(current: AudioContext): Promise<void> {
     const channels = await renderProceduralBed(
       deps.random,
       yieldToMain,
-      procedural?.loopSeconds ?? ambientTuning.loopSeconds,
-      procedural?.crossfadeSeconds ?? ambientTuning.crossfadeSeconds,
+      proceduralConfig.loopSeconds ?? ambientTuning.loopSeconds,
+      proceduralConfig.crossfadeSeconds ?? ambientTuning.crossfadeSeconds,
     );
-    buffer = toBuffer(context, channels, ambientTuning.bedSampleRate);
-    source = config.kind === 'procedural' ? 'procedural' : 'fallback';
+    buffers.procedural = toBuffer(current, channels, ambientTuning.bedSampleRate);
   }
 
   return {
-    get source(): AmbientSource | null {
-      return source;
+    get status(): AmbientStatus {
+      return status;
     },
-    load(context: AudioContext): Promise<void> {
+    load(current: AudioContext): Promise<void> {
+      context = current;
       if (!loading) {
-        loading = build(context).catch((error: unknown) => {
+        loading = renderBed(current).catch((error: unknown) => {
           loading = null;
           throw error;
         });
       }
       return loading;
     },
-    start(context: AudioContext, destination: AudioNode): void {
-      if (!buffer || node) return;
-      gain = context.createGain();
-      gain.gain.value = ambientTuning.level;
-      node = context.createBufferSource();
-      node.buffer = buffer;
-      node.loop = true;
-      node.connect(gain);
-      gain.connect(destination);
-      node.start();
+    start(current: AudioContext, output: AudioNode): void {
+      if (destroyed || started || !buffers.procedural) return;
+      context = current;
+      destination = output;
+      createLayer('procedural', current, output, 1);
+      blend = { start: current.currentTime, duration: 0, from: 0, to: 0 };
+      target = 'procedural';
+      started = true;
+      refresh();
+    },
+    setSounding(next: boolean): void {
+      if (destroyed || next === sounding) return;
+      sounding = next;
+      if (sounding) {
+        ensureDownload();
+        retarget();
+      }
+      refresh();
+    },
+    select(kind: AmbientKind): void {
+      if (destroyed || (kind !== 'procedural' && kind !== 'recording') || kind === selected) return;
+      selected = kind;
+      if (kind === 'recording') failed = false;
+      ensureDownload();
+      retarget();
+      refresh();
     },
     destroy(): void {
+      destroyed = true;
+      clearTimer();
       aborter?.abort();
-      if (node) {
-        stopQuietly(node);
-        node.disconnect();
+      aborter = null;
+      for (const kind of ['procedural', 'recording'] as const) {
+        const layer = layers[kind];
+        if (layer) {
+          stopQuietly(layer.source);
+          layer.source.disconnect();
+          layer.gain.disconnect();
+        }
+        layers[kind] = null;
+        buffers[kind] = null;
       }
-      gain?.disconnect();
-      node = null;
-      gain = null;
-      buffer = null;
+      inFlight = false;
     },
   };
 }

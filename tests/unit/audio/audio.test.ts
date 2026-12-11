@@ -6,7 +6,7 @@ import { volumeToGain } from '../../../src/lib/audio/volume';
 import type { AudioState } from '../../../src/lib/audio/types';
 import { FakeAudioContext, FakeSource, FakeVisibility, asContext, seeded, settle } from './fake-audio';
 
-const bed = { kind: 'procedural', loopSeconds: 2, crossfadeSeconds: 0.4 } as const;
+const bed = { procedural: { loopSeconds: 2, crossfadeSeconds: 0.4 } } as const;
 
 function setup(options: AudioOptions = {}) {
   const fake = new FakeAudioContext();

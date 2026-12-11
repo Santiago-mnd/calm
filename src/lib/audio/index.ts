@@ -2,9 +2,9 @@ import { createAmbient } from './ambient';
 import type { AmbientConfig } from './ambient';
 import { createDropPlayer } from './drops';
 import type { DropPlayer } from './drops';
-import { createEngine } from './engine';
+import { createEngine, engineTuning } from './engine';
 import type { EngineOptions } from './engine';
-import type { AudioApi, AudioFailure, AudioState, Clock, DropEvent, Random } from './types';
+import type { AmbientKind, AmbientStatus, AudioApi, AudioFailure, AudioState, Clock, DropEvent, Random } from './types';
 import { createVoicePool } from './voices';
 import type { VoiceLimits } from './voices';
 
@@ -18,16 +18,32 @@ export interface AudioOptions {
   engine?: Partial<Pick<EngineOptions, 'createContext' | 'visibility' | 'limiter' | 'masterLevel' | 'loadTimeoutMs' | 'suspendDelayMs'>>;
 }
 
+type Listener = (state: AudioState) => void;
+
 export function createAudio(options: AudioOptions = {}): AudioApi {
   const random = options.random ?? Math.random;
   const clock = options.clock ?? (() => performance.now());
+  const listeners = new Set<Listener>();
+  let announced: AmbientStatus | null = null;
+  let syncing = false;
+  let player: DropPlayer | null = null;
+
+  function emit(state: AudioState): void {
+    announced = ambient.status;
+    for (const listener of [...listeners]) listener(state);
+  }
+
   const ambient = createAmbient({
-    config: options.ambient ?? { kind: 'procedural' },
+    config: options.ambient ?? {},
     random,
+    recordingTimeoutMs: options.engine?.loadTimeoutMs ?? engineTuning.loadTimeoutMs,
+    onChange: () => {
+      if (!syncing && ambient.status !== announced) emit(engine.state);
+    },
     ...(options.fetch ? { fetch: options.fetch } : {}),
     ...(options.yieldToMain ? { yieldToMain: options.yieldToMain } : {}),
   });
-  let player: DropPlayer | null = null;
+  announced = ambient.status;
 
   const engine = createEngine({
     ...options.engine,
@@ -40,6 +56,10 @@ export function createAudio(options: AudioOptions = {}): AudioApi {
 
   engine.subscribe((state) => {
     if (state !== 'on') player?.silence();
+    syncing = true;
+    ambient.setSounding(state === 'on');
+    syncing = false;
+    emit(state);
   });
 
   return {
@@ -52,8 +72,19 @@ export function createAudio(options: AudioOptions = {}): AudioApi {
     get volume(): number {
       return engine.volume;
     },
-    subscribe: engine.subscribe,
+    get ambient(): AmbientStatus {
+      return ambient.status;
+    },
+    subscribe(listener: Listener): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     setVolume: engine.setVolume,
+    setAmbient(kind: AmbientKind): void {
+      ambient.select(kind);
+    },
     toggle: engine.toggle,
     drop(event: DropEvent): boolean {
       if (engine.state !== 'on' || !player) return false;
@@ -64,13 +95,15 @@ export function createAudio(options: AudioOptions = {}): AudioApi {
       player?.destroy();
       player = null;
       ambient.destroy();
+      listeners.clear();
     },
   };
 }
 
-export type { AmbientConfig, AmbientSource } from './ambient';
+export type { AmbientConfig, ProceduralConfig, RecordingConfig } from './ambient';
 export type { LimiterSettings } from './engine';
-export type { AudioApi, AudioFailure, AudioState, DropEvent } from './types';
+export type { AmbientKind, AmbientStatus, AudioApi, AudioFailure, AudioState, DropEvent } from './types';
 export type { StealPolicy, VoiceLimits } from './voices';
+export { defaultRecordingUrls } from './ambient';
 export { defaultVoiceLimits } from './voices';
 export { volumeToGain } from './volume';

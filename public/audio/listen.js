@@ -383,13 +383,16 @@ function createDropPlayer(options) {
 	};
 }
 // src/lib/audio/ambient.ts
+const defaultRecordingUrls = ["/audio/ambient-trickle.m4a", "/audio/ambient-trickle.mp3"];
 const ambientTuning = {
 	bedSampleRate: 22050,
 	loopSeconds: 16,
 	crossfadeSeconds: 2.5,
+	blendSeconds: 1.5,
+	blendSteps: 32,
+	recordingTimeoutMs: 1e4,
 	targetRms: .03,
 	ceiling: .8,
-	level: 1,
 	murmurShare: .3,
 	grainShare: .35,
 	dropShare: .35,
@@ -527,76 +530,240 @@ function decode(context, data) {
 		context.decodeAudioData(data, resolve, reject)?.catch?.(() => void 0);
 	});
 }
+const layerCurves = {
+	procedural: (position) => Math.cos(position * Math.PI / 2),
+	recording: (position) => Math.sin(position * Math.PI / 2)
+};
+const positions = {
+	procedural: 0,
+	recording: 1
+};
 function createAmbient(deps) {
 	const yieldToMain = deps.yieldToMain ?? defaultYield;
-	let buffer = null;
+	const proceduralConfig = deps.config.procedural ?? {};
+	const recordingConfig = deps.config.recording ?? {};
+	const urls = recordingConfig.urls ?? defaultRecordingUrls;
+	const blendSeconds = Math.max(0, deps.config.blendSeconds ?? ambientTuning.blendSeconds);
+	const timeoutMs = deps.recordingTimeoutMs ?? ambientTuning.recordingTimeoutMs;
+	const buffers = {
+		procedural: null,
+		recording: null
+	};
+	const layers = {
+		procedural: null,
+		recording: null
+	};
+	let context = null;
+	let destination = null;
 	let loading = null;
-	let node = null;
-	let gain = null;
-	let source = null;
+	let status = {
+		selected: "procedural",
+		playing: null,
+		pending: false,
+		failed: false
+	};
+	let selected = "procedural";
+	let target = "procedural";
+	let blend = {
+		start: 0,
+		duration: 0,
+		from: 0,
+		to: 0
+	};
+	let started = false;
+	let sounding = false;
+	let failed = false;
+	let inFlight = false;
+	let attempt = 0;
 	let aborter = null;
-	async function loadRecording(context, urls, crossfadeSeconds) {
+	let timer = null;
+	let destroyed = false;
+	function refresh() {
+		const playing = sounding && started ? target : null;
+		const pending = selected === "recording" && inFlight;
+		if (status.selected === selected && status.playing === playing && status.pending === pending && status.failed === failed) return;
+		status = {
+			selected,
+			playing,
+			pending,
+			failed
+		};
+		deps.onChange?.();
+	}
+	function clearTimer() {
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+	}
+	function positionAt(time) {
+		if (blend.duration <= 0) return blend.to;
+		const progress = clamp((time - blend.start) / blend.duration, 0, 1);
+		return blend.from + (blend.to - blend.from) * progress;
+	}
+	function createLayer(kind, current, output, level) {
+		const buffer = buffers[kind];
+		if (!buffer) return null;
+		const gain = current.createGain();
+		gain.gain.value = level;
+		const source = current.createBufferSource();
+		source.buffer = buffer;
+		source.loop = true;
+		source.connect(gain);
+		gain.connect(output);
+		source.start();
+		const layer = {
+			source,
+			gain
+		};
+		layers[kind] = layer;
+		return layer;
+	}
+	function shapeGain(param, kind, from, to, now, duration) {
+		const curve = layerCurves[kind];
+		param.cancelScheduledValues(now);
+		param.setValueAtTime(curve(from), now);
+		if (duration <= 0) {
+			param.setValueAtTime(curve(to), now);
+			return;
+		}
+		const steps = Math.max(4, Math.ceil(ambientTuning.blendSteps * Math.abs(to - from)));
+		for (let step = 1; step <= steps; step += 1) {
+			const amount = step / steps;
+			param.linearRampToValueAtTime(curve(from + (to - from) * amount), now + duration * amount);
+		}
+	}
+	function blendTo(kind) {
+		if (!context || !destination) return;
+		const now = context.currentTime;
+		const from = positionAt(now);
+		const to = positions[kind];
+		const duration = blendSeconds * Math.abs(to - from);
+		const incoming = layers[kind] ?? createLayer(kind, context, destination, layerCurves[kind](from));
+		const outgoingKind = kind === "recording" ? "procedural" : "recording";
+		const outgoing = layers[outgoingKind];
+		if (!incoming) return;
+		shapeGain(incoming.gain.gain, kind, from, to, now, duration);
+		if (outgoing) shapeGain(outgoing.gain.gain, outgoingKind, from, to, now, duration);
+		blend = {
+			start: now,
+			duration,
+			from,
+			to
+		};
+		target = kind;
+	}
+	function retarget() {
+		if (!started || !sounding) return;
+		const desired = selected === "recording" && buffers.recording ? "recording" : "procedural";
+		if (desired !== target) blendTo(desired);
+	}
+	async function loadRecording(current, signal) {
 		const request = deps.fetch ?? (typeof fetch === "function" ? fetch.bind(globalThis) : null);
 		if (!request) return null;
-		aborter = typeof AbortController === "function" ? new AbortController() : null;
-		for (const url of urls) try {
-			const response = await request(url, aborter ? { signal: aborter.signal } : {});
-			if (!response.ok) continue;
-			const decoded = await decode(context, await response.arrayBuffer());
-			const looped = makeSeamlessLoop(Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index).slice()), Math.floor(crossfadeSeconds * decoded.sampleRate));
-			normalizeChannels(looped, ambientTuning.targetRms, ambientTuning.ceiling);
-			return toBuffer(context, looped, decoded.sampleRate);
-		} catch {
-			continue;
+		for (const url of urls) {
+			if (signal?.aborted) return null;
+			try {
+				const response = await request(url, signal ? { signal } : {});
+				if (!response.ok) continue;
+				const decoded = await decode(current, await response.arrayBuffer());
+				const looped = makeSeamlessLoop(Array.from({ length: decoded.numberOfChannels }, (_, index) => decoded.getChannelData(index).slice()), Math.floor((recordingConfig.crossfadeSeconds ?? ambientTuning.crossfadeSeconds) * decoded.sampleRate));
+				normalizeChannels(looped, ambientTuning.targetRms, ambientTuning.ceiling);
+				return toBuffer(current, looped, decoded.sampleRate);
+			} catch {
+				continue;
+			}
 		}
 		return null;
 	}
-	async function build(context) {
-		const config = deps.config;
-		if (config.kind === "recording") {
-			const recorded = await loadRecording(context, config.urls, config.crossfadeSeconds ?? ambientTuning.crossfadeSeconds);
-			if (recorded) {
-				buffer = recorded;
-				source = "recording";
-				return;
-			}
+	function conclude(mine, buffer) {
+		if (destroyed || mine !== attempt || !inFlight) return;
+		clearTimer();
+		inFlight = false;
+		aborter = null;
+		if (buffer) buffers.recording = buffer;
+		else if (selected === "recording") {
+			selected = "procedural";
+			failed = true;
 		}
-		const procedural = config.kind === "procedural" ? config : null;
-		buffer = toBuffer(context, await renderProceduralBed(deps.random, yieldToMain, procedural?.loopSeconds ?? ambientTuning.loopSeconds, procedural?.crossfadeSeconds ?? ambientTuning.crossfadeSeconds), ambientTuning.bedSampleRate);
-		source = config.kind === "procedural" ? "procedural" : "fallback";
+		retarget();
+		refresh();
+	}
+	function ensureDownload() {
+		if (destroyed || !sounding || !context || selected !== "recording" || buffers.recording || inFlight) return;
+		attempt += 1;
+		const mine = attempt;
+		const controller = typeof AbortController === "function" ? new AbortController() : null;
+		inFlight = true;
+		aborter = controller;
+		timer = setTimeout(() => {
+			controller?.abort();
+			conclude(mine, null);
+		}, timeoutMs);
+		loadRecording(context, controller?.signal ?? null).then((buffer) => conclude(mine, buffer), () => conclude(mine, null));
+	}
+	async function renderBed(current) {
+		const channels = await renderProceduralBed(deps.random, yieldToMain, proceduralConfig.loopSeconds ?? ambientTuning.loopSeconds, proceduralConfig.crossfadeSeconds ?? ambientTuning.crossfadeSeconds);
+		buffers.procedural = toBuffer(current, channels, ambientTuning.bedSampleRate);
 	}
 	return {
-		get source() {
-			return source;
+		get status() {
+			return status;
 		},
-		load(context) {
-			if (!loading) loading = build(context).catch((error) => {
+		load(current) {
+			context = current;
+			if (!loading) loading = renderBed(current).catch((error) => {
 				loading = null;
 				throw error;
 			});
 			return loading;
 		},
-		start(context, destination) {
-			if (!buffer || node) return;
-			gain = context.createGain();
-			gain.gain.value = ambientTuning.level;
-			node = context.createBufferSource();
-			node.buffer = buffer;
-			node.loop = true;
-			node.connect(gain);
-			gain.connect(destination);
-			node.start();
+		start(current, output) {
+			if (destroyed || started || !buffers.procedural) return;
+			context = current;
+			destination = output;
+			createLayer("procedural", current, output, 1);
+			blend = {
+				start: current.currentTime,
+				duration: 0,
+				from: 0,
+				to: 0
+			};
+			target = "procedural";
+			started = true;
+			refresh();
+		},
+		setSounding(next) {
+			if (destroyed || next === sounding) return;
+			sounding = next;
+			if (sounding) {
+				ensureDownload();
+				retarget();
+			}
+			refresh();
+		},
+		select(kind) {
+			if (destroyed || kind !== "procedural" && kind !== "recording" || kind === selected) return;
+			selected = kind;
+			if (kind === "recording") failed = false;
+			ensureDownload();
+			retarget();
+			refresh();
 		},
 		destroy() {
+			destroyed = true;
+			clearTimer();
 			aborter?.abort();
-			if (node) {
-				stopQuietly(node);
-				node.disconnect();
+			aborter = null;
+			for (const kind of ["procedural", "recording"]) {
+				const layer = layers[kind];
+				if (layer) {
+					stopQuietly(layer.source);
+					layer.source.disconnect();
+					layer.gain.disconnect();
+				}
+				layers[kind] = null;
+				buffers[kind] = null;
 			}
-			gain?.disconnect();
-			node = null;
-			gain = null;
-			buffer = null;
+			inFlight = false;
 		}
 	};
 }
@@ -897,13 +1064,25 @@ function createEngine(options) {
 function createAudio(options = {}) {
 	const random = options.random ?? Math.random;
 	const clock = options.clock ?? (() => performance.now());
+	const listeners = /* @__PURE__ */ new Set();
+	let announced = null;
+	let syncing = false;
+	let player = null;
+	function emit(state) {
+		announced = ambient.status;
+		for (const listener of [...listeners]) listener(state);
+	}
 	const ambient = createAmbient({
-		config: options.ambient ?? { kind: "procedural" },
+		config: options.ambient ?? {},
 		random,
+		recordingTimeoutMs: options.engine?.loadTimeoutMs ?? engineTuning.loadTimeoutMs,
+		onChange: () => {
+			if (!syncing && ambient.status !== announced) emit(engine.state);
+		},
 		...options.fetch ? { fetch: options.fetch } : {},
 		...options.yieldToMain ? { yieldToMain: options.yieldToMain } : {}
 	});
-	let player = null;
+	announced = ambient.status;
 	const engine = createEngine({
 		...options.engine,
 		prepare: (context) => ambient.load(context),
@@ -920,6 +1099,10 @@ function createAudio(options = {}) {
 	});
 	engine.subscribe((state) => {
 		if (state !== "on") player?.silence();
+		syncing = true;
+		ambient.setSounding(state === "on");
+		syncing = false;
+		emit(state);
 	});
 	return {
 		get state() {
@@ -931,8 +1114,19 @@ function createAudio(options = {}) {
 		get volume() {
 			return engine.volume;
 		},
-		subscribe: engine.subscribe,
+		get ambient() {
+			return ambient.status;
+		},
+		subscribe(listener) {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
 		setVolume: engine.setVolume,
+		setAmbient(kind) {
+			ambient.select(kind);
+		},
 		toggle: engine.toggle,
 		drop(event) {
 			if (engine.state !== "on" || !player) return false;
@@ -943,7 +1137,8 @@ function createAudio(options = {}) {
 			player?.destroy();
 			player = null;
 			ambient.destroy();
+			listeners.clear();
 		}
 	};
 }
-export { createAudio, defaultVoiceLimits, volumeToGain };
+export { createAudio, defaultRecordingUrls, defaultVoiceLimits, volumeToGain };

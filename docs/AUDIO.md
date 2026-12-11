@@ -1,6 +1,6 @@
 # Audio del acto II
 
-Este documento describe el módulo `src/lib/audio/`, sus límites, el modelo de la gota, el ambiente y las grabaciones CC0 que se consideran. El módulo es independiente de la pintura y todavía no está conectado a la página. La integración (botón Sonido, preferencias y evento de gota) es una tarea posterior.
+Este documento describe el módulo `src/lib/audio/`, sus límites, el volumen, el modelo de la gota, el ambiente y la grabación CC0 que se ofrece. El módulo es independiente de la pintura: la integración (botón Sonido, selector de ambiente, preferencias y evento de gota) vive fuera de él y usa el contrato que se describe aquí.
 
 Referencias: `docs/kickoff/PLAN.md` §4 («Sonido») y §8 (criterios 13 a 17), y la tabla de sonido por acto de `docs/kickoff/DIAGRAMAS.md`.
 
@@ -8,9 +8,12 @@ Referencias: `docs/kickoff/PLAN.md` §4 («Sonido») y §8 (criterios 13 a 17), 
 
 | Qué | Cómo se comprobó | Resultado |
 |---|---|---|
-| Estados, orden del clic, doble activación, apagar mientras carga, interrupciones, límites, paneo y variación de la gota | Vitest con un `AudioContext` falso escrito a mano (`tests/unit/audio/`) | 102 pruebas en verde |
+| Estados, orden del clic, doble activación, apagar mientras carga, interrupciones, límites, volumen, paneo y variación de la gota | Vitest con un `AudioContext` falso escrito a mano (`tests/unit/audio/`) | 172 pruebas en verde con las del ambiente |
+| Ambiente en caliente: elegir, fundido cruzado, fallo, reintento, tope de espera, descarga solo con sonido, apagar a media descarga | Vitest con el mismo `AudioContext` falso y un `fetch` falso que se resuelve a mano (`ambient.test.ts` y `ambient-switch.test.ts`) | Incluidas en las 172 |
 | Forma de la gota y del ambiente (tono que sube, caída exponencial, bucle sin salto, niveles) | Pruebas numéricas sobre las muestras y espectrogramas de un render offline de la síntesis | Coincide con el modelo |
-| Sonido real con Web Audio (reverberación, limitador, paneo, latencia) | No se pudo en el VPS: no hay navegador en esta tanda y la alternativa nativa para Node no carga (falta `libpipewire`) | **Sin verificar** |
+| Web Audio real en Chromium headless: cambio de ambiente sin silencio, fallo forzado con 404 y reintento, ninguna descarga sin sonido, apagar a media descarga | `tests/unit/audio/browser/listen-check.ts` sobre la página de escucha, con una toma del bus de salida | Primera corrida pendiente de anotar |
+| Niveles, paneo, limitador, interrupción por pestaña oculta y volumen con Web Audio real | Chromium headless sobre la página de escucha (reportes de los encargos 8 y 10) | Medido; nadie lo ha oído |
+| Latencia física y reverberación al oído | Pendiente, la juzga el owner | **Sin verificar** |
 | iPhone: primera apertura, primer clic, modo silencio, regreso tras bloquear, apagar mientras carga | Pendiente, lo prueba el owner (criterio 16) | **Sin verificar** |
 | Que las gotas no suenen a efecto de interfaz | Pendiente, lo juzga el owner (criterio 17) | **Sin verificar** |
 
@@ -24,8 +27,12 @@ import { createAudio } from '../lib/audio';
 const audio = createAudio(options?);
 audio.state;                 // 'off' | 'loading' | 'on' | 'interrupted'
 audio.failure;               // null | 'unavailable'
+audio.volume;                // 0 a 1, empieza en 1
+audio.ambient;               // { selected, playing, pending, failed }, ver «Ambiente»
 audio.subscribe(listener);   // listener(state); devuelve la función para cancelar
 audio.toggle();              // se llama dentro del clic del botón Sonido
+audio.setVolume(level);      // 0 a 1, en cualquier estado
+audio.setAmbient(kind);      // 'procedural' | 'recording'
 audio.drop(event);           // true si la gota se programó; false si se descartó
 audio.destroy();
 ```
@@ -35,9 +42,10 @@ audio.destroy();
 - `x` va al estéreo. `intensity` decide el tamaño de la gota: más intensa suena más fuerte, más grave y con más cola. `y` se recibe y todavía no se usa.
 - `timeMs` se compara con `clock()` (por defecto `performance.now()`), que es el mismo dominio que el tiempo del cuadro de `requestAnimationFrame`. Si la pintura usa otro reloj, se pasa `options.clock`. La gota se programa en `context.currentTime + (timeMs - clock()) / 1000`, con el retraso acotado entre 0 y 1.5 s: un evento atrasado suena de inmediato y uno futuro suena en su instante.
 - `drop()` no hace nada si el estado no es `on`. Con la pausa, la integración simplemente no llama `drop()`; con movimiento reducido, un toque sí lo llama. El módulo no conoce esas preferencias.
-- `subscribe` avisa en cada cambio de estado y también cuando cambia `failure` sin que cambie el estado (por ejemplo, un navegador sin Web Audio: el estado se queda en `off` y `failure` pasa a `'unavailable'`). El botón debe leer `failure` para decir que el sonido no está disponible.
+- `subscribe` avisa en cada cambio de estado, cuando cambia `failure` sin que cambie el estado (por ejemplo, un navegador sin Web Audio: el estado se queda en `off` y `failure` pasa a `'unavailable'`) y cuando cambia `audio.ambient`. El oyente recibe siempre el estado del audio y lee `audio.ambient` para lo demás. Un cambio de estado que mueve también el ambiente avisa una sola vez. El botón debe leer `failure` para decir que el sonido no está disponible.
+- `setVolume` y `setAmbient` no avisan cuando no cambian nada.
 
-Opciones de `createAudio`: `ambient`, `voices` (los límites), `random`, `clock`, `fetch`, `yieldToMain` y `engine` (`createContext`, `visibility`, `limiter`, `masterLevel`, `loadTimeoutMs`, `suspendDelayMs`). Todas existen para las pruebas y la página de escucha; en producción no se pasa ninguna.
+Opciones de `createAudio`: `ambient` (la configuración de las dos capas y las URL de la grabación, ver «Ambiente»), `voices` (los límites), `random`, `clock`, `fetch`, `yieldToMain` y `engine` (`createContext`, `visibility`, `limiter`, `masterLevel`, `loadTimeoutMs`, `suspendDelayMs`). En producción solo hace falta pasar `ambient.recording.urls` si las grabaciones no están en `/audio/`; el resto existe para las pruebas y la página de escucha.
 
 ## Estados (`engine.ts`)
 
@@ -46,21 +54,28 @@ El estado se deriva de cuatro datos: si la persona quiere sonido, si el arranque
 | Estado | Cuándo |
 |---|---|
 | `off` | La persona no lo ha encendido, o lo apagó, o falló |
-| `loading` | Se encendió y falta el contexto en marcha o el ambiente listo |
-| `on` | Quiere sonido, el ambiente está listo, la pestaña es visible y el contexto corre |
+| `loading` | Se encendió y falta el contexto en marcha o el ambiente procedural listo |
+| `on` | Quiere sonido, el ambiente procedural está listo, la pestaña es visible y el contexto corre |
 | `interrupted` | Quiere sonido y el contexto no corre (llamada, bloqueo, `statechange` a `interrupted` o `suspended`) o la pestaña está oculta |
 
 Reglas:
 
-1. **`toggle()` crea o reanuda el `AudioContext` de forma síncrona dentro del clic**, antes de cualquier `await` o descarga. En el mismo turno construye la cadena de salida, reproduce un buffer silencioso de una muestra (el desbloqueo clásico de iOS), llama `resume()` y arranca la descarga del ambiente. Una prueba lo comprueba.
-2. **Doble activación.** El segundo clic mientras carga apaga. Un tercero vuelve a encender con el mismo contexto y la misma descarga en curso (se guarda la promesa, no se descarga dos veces).
-3. **Apagar mientras carga.** Cada encendido lleva un número de época. Si la descarga termina después de apagar, su resultado se ignora: no suena nada y no se arranca el ambiente.
-4. **Apagar.** La ganancia maestra baja con un fundido corto (constante de 60 ms) y 350 ms después el contexto se suspende. Si la persona vuelve a encender antes, no se suspende. El ambiente decodificado se conserva para el siguiente encendido.
+1. **`toggle()` crea o reanuda el `AudioContext` de forma síncrona dentro del clic**, antes de cualquier `await` o descarga. En el mismo turno construye la cadena de salida, reproduce un buffer silencioso de una muestra (el desbloqueo clásico de iOS), llama `resume()` y arranca la generación del ambiente procedural. Una prueba lo comprueba.
+2. **Doble activación.** El segundo clic mientras carga apaga. Un tercero vuelve a encender con el mismo contexto y la misma generación en curso (se guarda la promesa, no se genera dos veces).
+3. **Apagar mientras carga.** Cada encendido lleva un número de época. Si la generación termina después de apagar, su resultado se ignora: no suena nada y no se arranca el ambiente.
+4. **Apagar.** La ganancia maestra baja con un fundido corto (constante de 60 ms) y 350 ms después el contexto se suspende. Si la persona vuelve a encender antes, no se suspende. Los ambientes ya generados o decodificados se conservan para el siguiente encendido.
 5. **Interrupciones.** `statechange` del contexto actualiza el estado y, si la pestaña es visible, intenta reanudar una vez por cambio. `visibilitychange` con la pestaña oculta pasa a `interrupted`, baja la ganancia y suspende; al volver, reanuda. Un toque estando `interrupted` reintenta `resume()` dentro del gesto; si sigue interrumpido, el siguiente toque apaga.
-6. **Fallos.** Sin Web Audio, si el ambiente no carga, si `resume()` se rechaza o si pasan 10 s sin estar listo, el estado vuelve a `off` y `failure` queda en `'unavailable'`. El siguiente `toggle()` limpia el fallo y reintenta con el mismo contexto.
+6. **Fallos.** Sin Web Audio, si el ambiente procedural no se genera, si `resume()` se rechaza o si pasan 10 s sin estar listo, el estado vuelve a `off` y `failure` queda en `'unavailable'`. El siguiente `toggle()` limpia el fallo y reintenta con el mismo contexto.
 7. **El ambiente no depende del movimiento.** Corre mientras el estado sea `on`; la pausa de la pintura no lo toca (owner, 11-dic).
+8. **La grabación no entra en los estados.** Descargarla o decodificarla no mueve `state`: el procedural sigue sonando y el avance se lee en `audio.ambient`.
 
-Cadena de salida: voces y ambiente entran a la ganancia maestra (0.8), después a un `DynamicsCompressorNode` configurado como limitador y al final al destino.
+Cadena de salida: voces y ambiente entran a la ganancia maestra, después a un `DynamicsCompressorNode` configurado como limitador y al final al destino. La ganancia maestra es `0.8 × volumeToGain(volume)`.
+
+## Volumen (`volume.ts`)
+
+`audio.setVolume(level)` recibe un valor de 0 a 1 y funciona en cualquier estado: apagado se guarda y se aplica al encender, y sonando mueve la ganancia maestra con una rampa lineal de 40 ms, que no deja clic. Un valor fuera de rango se acota y uno que no es número se ignora. `audio.volume` lo devuelve y empieza en 1.
+
+La curva es cuadrática: `volumeToGain(level) = level²`. A la mitad del recorrido baja 12 dB y a un cuarto, 24 dB. Con el volumen en 1 la ganancia real es la maestra de 0.8, que es el nivel de diseño. El volumen solo baja: pasar de 0.8 a 1.0 daría apenas 1.9 dB. El limitador va después de esta ganancia. Una instancia nueva arranca en 1: quien recree el audio tiene que pasarle el volumen anterior, como hace la página de escucha.
 
 ## Los tres límites y el limitador
 
@@ -102,9 +117,66 @@ Cómo se evita que suene a clic, pitido o notificación (criterio 17): ningún t
 
 ## Ambiente (`ambient.ts`)
 
-El ambiente es un bucle en un `AudioBufferSourceNode` con `loop = true`. Se crea al primer encendido y no vuelve a crearse. Se descarga o se genera solo después del clic.
+**Decisión del owner (11-dic-2026).** El ambiente por defecto es el procedural, que en pantalla se llama «Generado». Quien visita puede elegir la grabación CC0, «Grabado», con una descripción corta. La grabación se descarga solo si alguien la elige con el sonido encendido, y la elección no se guarda entre visitas. Esto afina la línea de `PLAN.md` §4 («ambiente ≤ 500 KB, descargado solo al encender el sonido»): ahora el arranque nunca descarga nada.
 
-**Procedural (el que se usa hoy).** Bucle estéreo de 16 s a 22,050 Hz (unos 2.8 MB en memoria), generado en rebanadas de 0.5 s que ceden el hilo entre una y otra. En el VPS tarda unos 150 a 170 ms, con el primer arranque cerca de 400 ms; en un teléfono se espera bastante más, y por eso entra el estado `loading`. Mezcla tres capas con energía parecida:
+### Contrato
+
+```ts
+type AmbientKind = 'procedural' | 'recording';
+interface AmbientStatus {
+  selected: AmbientKind;        // lo que eligió la persona
+  playing: AmbientKind | null;  // lo que suena ahora
+  pending: boolean;             // descargando o decodificando la grabación
+  failed: boolean;              // el último intento con la grabación falló
+}
+audio.ambient: AmbientStatus;   // lectura; es el mismo objeto mientras nada cambia
+audio.setAmbient(kind: AmbientKind): void;
+```
+
+`subscribe` avisa también cuando cambia `AmbientStatus`. Los significados exactos:
+
+| Campo | Valor |
+|---|---|
+| `selected` | Lo último que se eligió. Arranca en `'procedural'`. Vuelve solo a `'procedural'` si la grabación falla |
+| `playing` | `null` mientras el estado no sea `on`: apagado, cargando o interrumpido no suena nada. Con el sonido encendido es la capa hacia la que va la mezcla, así que cambia en el instante en que empieza el fundido, no cuando termina |
+| `pending` | `true` solo si `selected` es `'recording'` y hay una descarga o decodificación en curso. Con el sonido apagado y sin descarga empezada es `false`, aunque la grabación esté elegida |
+| `failed` | `true` desde que falla un intento que seguía elegido hasta el siguiente `setAmbient('recording')`, que lo pone en `false` |
+
+### Comportamiento
+
+1. **Elegir la grabación con el estado en `on`.** `selected` pasa a `'recording'` y `pending` a `true` en el mismo instante. Se descarga el `.m4a` y, si falla, el `.mp3`. Mientras tanto sigue sonando el procedural y `state` no vuelve a `loading`.
+2. **Al decodificar**, fundido cruzado de 1.5 s con potencia constante (las ganancias de las dos capas son el coseno y el seno de un ángulo que avanza de 0 a 90°). En ese momento `playing` pasa a `'recording'` y `pending` a `false`.
+3. **Si falla**, o si pasa el tope de espera (el mismo `loadTimeoutMs` del arranque, 10 s, que también cancela la petición), sigue el procedural, `selected` vuelve a `'procedural'` y `failed` queda en `true`. Una respuesta que llega después del tope se ignora. Un nuevo `setAmbient('recording')` reintenta y pone `failed` en `false`.
+4. **Volver al procedural** hace otro fundido cruzado. Los dos buffers se conservan mientras viva la instancia: ni se descarga ni se decodifica de nuevo, aunque se alterne varias veces.
+5. **Elegir con el estado en `off`, `loading` o `interrupted`** se guarda. La descarga empieza solo cuando el estado llega a `on`, nunca antes. Si la grabación ya estaba elegida al encender, arranca el procedural y se cruza cuando llega.
+6. **Apagar a media descarga.** La descarga puede terminar, pero no suena nada hasta que el estado vuelva a `on`; entonces suena lo que esté en `selected`, cruzando desde la capa que sonó por última vez si hace falta. Si la descarga falla con el sonido apagado, queda `selected = 'procedural'` y `failed = true`.
+7. **Volver al procedural a media descarga** no cancela la descarga: termina, el buffer se guarda y no suena. Si falla en ese caso no se marca `failed`, porque la grabación ya no estaba elegida.
+8. **Invertir a mitad de un fundido** parte de las ganancias de ese instante (se calculan de la línea de tiempo del fundido, no se leen del nodo) y dura solo lo que falta del ángulo.
+9. **Lo que no cambia:** `setVolume`, el limitador, los límites de voces y `drop()`. Las gotas suenan durante la descarga y durante el fundido.
+
+### Capas
+
+Cada ambiente es un bucle en su propio `AudioBufferSourceNode` con `loop = true` y su propia ganancia, y las dos ganancias entran a la maestra. La capa procedural se crea cuando el ambiente procedural está listo, al primer encendido. La de la grabación se crea la primera vez que hace falta mezclarla. Una vez creadas no se destruyen hasta `destroy()`: la capa que queda en silencio sigue girando con ganancia 0, que es barato y evita volver a programar un nodo de un solo uso cada vez que se alterna. Con el sonido apagado el contexto se suspende y no corre ninguna.
+
+El procedural ocupa unos 2.8 MB en memoria (16 s × 22,050 Hz × 2 canales × 4 B) y la grabación, unos 5.5 MB (15.5 s × 44,100 Hz × 2 canales × 4 B), ambos por cálculo.
+
+### Opciones
+
+```ts
+createAudio({
+  ambient: {
+    procedural: { loopSeconds: 16, crossfadeSeconds: 2.5 },
+    recording: { urls: ['/audio/ambient-trickle.m4a', '/audio/ambient-trickle.mp3'], crossfadeSeconds: 2.5 },
+    blendSeconds: 1.5,
+  },
+});
+```
+
+Todas son opcionales y los valores de arriba son los de por defecto (`defaultRecordingUrls` se exporta). `crossfadeSeconds` es el del empalme del bucle y `blendSeconds` es el del fundido entre ambientes. El sitio sirve las grabaciones desde `/audio/`; la página de escucha pasa rutas relativas.
+
+### Procedural
+
+Bucle estéreo de 16 s a 22,050 Hz, generado en rebanadas de 0.5 s que ceden el hilo entre una y otra. En el VPS tarda unos 150 a 170 ms, con el primer arranque cerca de 400 ms; en un teléfono se espera bastante más, y por eso entra el estado `loading`. Mezcla tres capas con energía parecida:
 
 1. Un murmullo de ruido filtrado (260 a 1,900 Hz) con respiración lenta.
 2. Una lluvia de granos de burbuja que suben de tono (de 16 a 86 por segundo, entre 700 y 3,600 Hz), que es el modelo de van den Doel para el agua que corre.
@@ -112,17 +184,21 @@ El ambiente es un bucle en un `AudioBufferSourceNode` con `loop = true`. Se crea
 
 El nivel final es de −30.5 dBFS RMS, con picos de hasta −2 dBFS. El pico de una gota va de −13 a −2 dBFS, de modo que queda entre 17 y 28 dB por encima del RMS del lecho (cálculo sobre las muestras, sin oírlo).
 
-**Bucle sin costura.** `makeSeamlessLoop` genera 2.5 s de más, acorta el audio y mezcla la cola con la cabeza con un fundido de potencia constante. Así el salto del empalme es el de dos muestras vecinas del original. Una prueba comprueba este salto en tres semillas.
+### Grabación
 
-**Con grabación.** `createAmbient({ config: { kind: 'recording', urls: [...] } })` prueba cada URL en orden (primero el `.m4a`, después el `.mp3`), decodifica con `decodeAudioData`, aplica el mismo bucle y normaliza al mismo nivel. Si ninguna sirve, cae al ambiente procedural, así que el sonido no se queda sin ambiente por un archivo roto.
+Decodifica con `decodeAudioData`, cierra el bucle y normaliza al mismo nivel que el procedural, así que el fundido cruzado no cambia el volumen. Prueba cada URL en orden: si una responde con error o no se decodifica, pasa a la siguiente, y si ninguna sirve cuenta como fallo.
+
+### Bucle sin costura
+
+`makeSeamlessLoop` genera 2.5 s de más, acorta el audio y mezcla la cola con la cabeza con un fundido de potencia constante. Así el salto del empalme es el de dos muestras vecinas del original. Una prueba comprueba este salto en tres semillas.
 
 ## Formato
 
-La decisión de partida es **AAC-LC en `.m4a`**, con **MP3** de respaldo. Safari de iOS reproduce AAC-LC y MP3 sin condiciones (`PLAN.md` §11), y AAC-LC rinde mejor calidad por kilobyte que MP3 a bitrates bajos, lo que importa con el tope de 500 KB. El MP3 queda por si algún navegador no decodifica el `.m4a`; la carga prueba el `.m4a` primero.
+La decisión de partida es **AAC-LC en `.m4a`**, con **MP3** de respaldo. Safari de iOS reproduce AAC-LC y MP3 sin condiciones (`PLAN.md` §11), y AAC-LC rinde mejor calidad por kilobyte que MP3 a bitrates bajos, lo que importa con el tope de 500,000 B por archivo (500 KB en `PLAN.md`). El MP3 queda por si algún navegador no decodifica el `.m4a`; la carga prueba el `.m4a` primero.
 
 **El formato definitivo se elige después de escuchar en el iPhone**: decodificado y con el empalme del bucle incluido, porque los codificadores con pérdida pueden dejar un pequeño silencio o un clic en el empalme y eso solo se oye en el aparato. Mientras tanto, la elección es provisional.
 
-## Grabaciones CC0
+## Grabación CC0 y candidatas
 
 Reglas que se siguieron: solo licencia CC0 explícita en la página de cada archivo, nada que pida iniciar sesión y ninguna descarga automatizada que evada un paso del sitio. La consulta se hizo el 11-dic-2026.
 
@@ -138,10 +214,12 @@ Se recortó el tramo de 2.0 a 20.0 s (18 s) para evitar el golpe del segundo 0 y
 
 | Archivo en el repo | Códec | Peso | Duración |
 |---|---|---|---|
-| `public/audio/ambient-trickle.m4a` | AAC-LC, 64 kbps, 44.1 kHz, estéreo | 163,762 B (160 KB) | 18.0 s |
-| `public/audio/ambient-trickle.mp3` | MP3, 80 kbps, 44.1 kHz, estéreo | 181,012 B (177 KB) | 18.05 s |
+| `public/audio/ambient-trickle.m4a` | AAC-LC, 64 kbps, 44.1 kHz, estéreo | 163,762 B | 18.0 s |
+| `public/audio/ambient-trickle.mp3` | MP3, 80 kbps, 44.1 kHz, estéreo | 181,012 B | 18.05 s |
 
-Los dos caben en el tope de 500 KB. Los archivos no son un bucle ya cerrado: el empalme lo hace `makeSeamlessLoop` al cargarlos (2.5 s de fundido, bucle efectivo de 15.5 s). Las etiquetas del archivo guardan autor, licencia y origen. **Es un candidato, no la elección:** el ambiente por defecto sigue siendo el procedural hasta que el owner compare los dos con `listen.html`. Si se elige la grabación, el colofón lleva la línea «Agua: FractalStudios, CC0» (el crédito no es obligatorio).
+Los dos pesan menos de 200,000 B y quedan muy por debajo del tope de 500,000 B. Los archivos no son un bucle ya cerrado: el empalme lo hace `makeSeamlessLoop` al cargarlos (2.5 s de fundido, bucle efectivo de 15.5 s). Las etiquetas del archivo guardan autor, licencia y origen.
+
+Esta es la grabación que se ofrece como «Grabado»; el ambiente por defecto es el procedural (ver «Ambiente»). El crédito va al colofón del sitio, con la línea «Agua: FractalStudios, CC0». La licencia no lo exige, pero se da. El colofón todavía no existe.
 
 ### Candidatos sin descargar
 
@@ -166,13 +244,19 @@ ffmpeg -ss <inicio> -t <segundos> -i <origen> -af "volume=<dB>,alimiter=limit=0.
 ffmpeg ... -c:a libmp3lame -b:a 80k ... public/audio/<nombre>.mp3
 ```
 
-Tope: 500 KB por archivo.
+Tope: 500,000 B por archivo.
 
 ## Página de escucha
 
-`public/audio/listen.html` carga `public/audio/listen.js`, que es el módulo `src/lib/audio/` ya compilado en un solo archivo. Tiene el botón que enciende el sonido, un selector de ambiente (procedural o la grabación candidata), botones para una gota, una ráfaga, un barrido de izquierda a derecha y una ráfaga densa de 80 gotas en 1 s, campos para los tres límites y un contador de gotas pedidas, sonadas y descartadas.
+`public/audio/listen.html` carga `public/audio/listen.js`, que es el módulo `src/lib/audio/` ya compilado en un solo archivo. Tiene el botón que enciende el sonido, el deslizador de volumen, un selector de ambiente que llama `audio.setAmbient` sin recrear el audio (se puede cambiar con el sonido encendido), botones para una gota, una ráfaga, un barrido de izquierda a derecha y una ráfaga densa de 80 gotas en 1 s, campos para los tres límites y un contador de gotas pedidas, sonadas y descartadas. En «Cuenta» muestra el ambiente elegido, el que suena, si la grabación está descargando y si falló. Si la grabación falla, el selector vuelve solo a «Generado»; elegir «Grabado» otra vez reintenta. Cambiar un límite sí recrea el audio, y entonces la página le devuelve el volumen y el ambiente elegido.
 
 Se abre servida por HTTP, por ejemplo `/audio/listen.html` en la vista previa; desde `file://` el módulo no carga. Para oír el estéreo conviene usar audífonos.
+
+Una prueba en Chromium headless, `tests/unit/audio/browser/listen-check.ts`, abre esta página con audio real y mide el bus de salida con un `ScriptProcessorNode` puesto después del limitador. Copia `public/audio/` a una carpeta temporal, la sirve con `scripts/serve.ts` (`CALM_DIST`) en un puerto libre y lo apaga al terminar. No forma parte de `pnpm test`: se corre a mano, un Chromium a la vez.
+
+```bash
+timeout --foreground 600 node tests/unit/audio/browser/listen-check.ts
+```
 
 Para regenerar `listen.js` después de tocar `src/lib/audio/`:
 
@@ -182,14 +266,17 @@ pnpm dlx rolldown@1.4.0 src/lib/audio/index.ts -f esm -p browser -o public/audio
 
 Es la versión de Rolldown que ya usa Vite 8 en este proyecto; `dlx` no agrega nada a `package.json`.
 
-**Antes de publicar (fase 8):** `listen.html` y `listen.js` son herramientas de prueba y el contenido de `public/` se copia al despliegue. Hay que sacarlos del build o excluirlos. La grabación `ambient-trickle.*` sí es parte del sitio si se elige.
+**Antes de publicar (fase 8):** `listen.html` y `listen.js` son herramientas de prueba y el contenido de `public/` se copia al despliegue. Hay que sacarlos del build o excluirlos. La grabación `ambient-trickle.*` sí es parte del sitio, porque se ofrece como «Grabado».
 
 ## Pendientes y lo que no funciona todavía
 
 - Escuchar y afinar: el timbre de la gota, la reverberación, el nivel relativo del ambiente y el valor de los límites. Todo se ajustó sin oír el resultado.
 - Comprobar en el iPhone la secuencia completa del criterio 16, incluido el modo silencio, y si el desbloqueo con el buffer silencioso basta.
 - Medir cuánto tarda en un teléfono el ambiente procedural en el estado `loading`.
-- Elegir ambiente (procedural o grabación) y formato, después de oír en el iPhone.
-- Conectar el módulo: botón Sonido con `aria-pressed` y estado «cargando», llamada a `audio.drop(event)` desde el evento de la pintura (con el reloj correcto), y reglas de pausa y movimiento reducido.
+- Elegir el formato definitivo de la grabación (`.m4a` o `.mp3`) después de oír en el iPhone.
+- Oír el fundido cruzado y compararlo con el empalme del bucle: la prueba en Chromium mide que no hay silencio ni caída de nivel, no cómo suena.
+- Medir cuánto tarda la grabación en descargarse y decodificarse en un teléfono con red móvil. El tope de espera es de 10 s.
+- Conectar el módulo: botón Sonido con `aria-pressed` y estado «cargando», selector con `audio.ambient` y `audio.setAmbient`, llamada a `audio.drop(event)` desde el evento de la pintura (con el reloj correcto), y reglas de pausa y movimiento reducido.
+- Servir `.m4a` y `.mp3` con su tipo MIME en `scripts/serve.ts` y en el despliegue.
 - Los demás actos (rumor grave del acto I, ambiente amortiguado de la niebla, soplo de la nube, claro) quedan para la fase 7.
 - `y` del evento de gota no se usa todavía; podría modular la distancia (más reverberación y menos agudos).
