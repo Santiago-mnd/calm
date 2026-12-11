@@ -1,0 +1,352 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createQuality,
+  defaultQualityTuning,
+  effectiveDpr,
+  highestQualityLevel,
+  lowestQualityLevel,
+  qualityLevels,
+  qualityText,
+  type Quality,
+  type QualityTuning,
+} from '../../src/lib/scene/quality';
+
+const fast = 16.7;
+const slow = 30;
+const middling = 20;
+
+function make(tuning: Partial<QualityTuning> = {}, initialLevel = 0) {
+  const quality = createQuality({ tuning, initialLevel });
+  const changes: Array<[number, number]> = [];
+  quality.subscribe((level, previous) => changes.push([previous.index, level.index]));
+  return { quality, changes };
+}
+
+function settle(quality: Quality): void {
+  for (let index = 0; index < defaultQualityTuning.settleFrames; index += 1) quality.record(fast);
+}
+
+function feed(quality: Quality, frames: number, value: number): void {
+  for (let index = 0; index < frames; index += 1) quality.record(value);
+}
+
+function mixed(quality: Quality, frames: number, slowFrames: number, slowValue = slow, fastValue = fast): void {
+  for (let index = 0; index < frames; index += 1) quality.record(index < slowFrames ? slowValue : fastValue);
+}
+
+describe('niveles', () => {
+  it('van de mejor a peor y el más bajo se expone aparte', () => {
+    expect(qualityLevels.map((level) => level.index)).toEqual([0, 1, 2, 3]);
+    expect(highestQualityLevel).toBe(qualityLevels[0]);
+    expect(lowestQualityLevel).toBe(qualityLevels[3]);
+    expect(lowestQualityLevel.name).toBe('lowest');
+  });
+
+  it('la resolución efectiva nunca sube al bajar de nivel, con cualquier DPR', () => {
+    for (const dpr of [1, 1.5, 2]) {
+      const values = qualityLevels.map((level) => effectiveDpr(level, dpr));
+      for (let index = 1; index < values.length; index += 1) {
+        expect(values[index] ?? 0).toBeLessThan(values[index - 1] ?? 0);
+      }
+    }
+  });
+
+  it('el nivel alto conserva el DPR que ya tenía la capa de viewport', () => {
+    expect(effectiveDpr(highestQualityLevel, 1.5)).toBe(1.5);
+    expect(effectiveDpr(highestQualityLevel, 2)).toBe(2);
+  });
+
+  it('el nivel más bajo no baja de un DPR utilizable ni de la mitad de la resolución', () => {
+    expect(effectiveDpr(lowestQualityLevel, 3)).toBeGreaterThanOrEqual(0.5);
+    expect(effectiveDpr(lowestQualityLevel, 1)).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('describe el nivel en texto para el medidor', () => {
+    expect(qualityText(qualityLevels[1])).toBe('1 (media)');
+  });
+});
+
+describe('baja', () => {
+  it('arranca en el nivel más alto', () => {
+    const { quality } = make();
+    expect(quality.level()).toBe(highestQualityLevel);
+  });
+
+  it('un cuadro lento suelto no cambia nada', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    quality.record(400);
+    feed(quality, 300, fast);
+    expect(changes).toEqual([]);
+  });
+
+  it('un cuadro lento de cada cinco no cambia el grano', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    for (let index = 0; index < 600; index += 1) quality.record(index % 5 === 0 ? slow : fast);
+    expect(changes).toEqual([]);
+  });
+
+  it('una ventana donde más de una cuarta parte pasa de 22 ms baja un nivel', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    mixed(quality, 30, 8);
+    expect(changes).toEqual([[0, 1]]);
+    expect(quality.level().index).toBe(1);
+  });
+
+  it('una cuarta parte justa o menos no baja', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    mixed(quality, 30, 7);
+    expect(changes).toEqual([]);
+  });
+
+  it('22 ms exactos no cuentan como lentos', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 300, 22);
+    expect(changes).toEqual([]);
+  });
+
+  it('baja un nivel por ventana, nunca de golpe, y se detiene en el más bajo', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    for (let index = 0; index < 3; index += 1) {
+      feed(quality, 30, slow);
+      settle(quality);
+    }
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+      [2, 3],
+    ]);
+    feed(quality, 300, slow);
+    expect(quality.level()).toBe(lowestQualityLevel);
+    expect(changes).toHaveLength(3);
+  });
+
+  it('ignora los cuadros de asentamiento después de un cambio, que traen el costo de redimensionar', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toHaveLength(1);
+    feed(quality, defaultQualityTuning.settleFrames, 500);
+    feed(quality, 29, fast);
+    expect(changes).toHaveLength(1);
+    expect(quality.level().index).toBe(1);
+  });
+
+  it('ignora tiempos que no son un número positivo', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 100, 0);
+    feed(quality, 100, -5);
+    feed(quality, 100, Number.NaN);
+    expect(changes).toEqual([]);
+  });
+});
+
+describe('sube', () => {
+  function atMedium() {
+    const setup = make({}, 1);
+    settle(setup.quality);
+    return setup;
+  }
+
+  it('sube más despacio que baja: hacen falta 240 cuadros tranquilos y no 30', () => {
+    const { quality, changes } = atMedium();
+    feed(quality, 239, fast);
+    expect(changes).toEqual([]);
+    quality.record(fast);
+    expect(changes).toEqual([[1, 0]]);
+  });
+
+  it('la zona entre 18 y 22 ms no sube ni baja', () => {
+    const { quality, changes } = atMedium();
+    feed(quality, 2000, middling);
+    expect(changes).toEqual([]);
+    expect(quality.level().index).toBe(1);
+  });
+
+  it('tolera hasta un cinco por ciento de cuadros fuera de la meta al subir', () => {
+    const tolerated = atMedium();
+    mixed(tolerated.quality, 240, 12, 19);
+    expect(tolerated.changes).toEqual([[1, 0]]);
+    const refused = atMedium();
+    mixed(refused.quality, 240, 13, 19);
+    expect(refused.changes).toEqual([]);
+  });
+
+  it('no sube por encima del nivel más alto', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 2000, fast);
+    expect(changes).toEqual([]);
+  });
+
+  it('interrupt vacía la ventana de subida a medias', () => {
+    const { quality, changes } = atMedium();
+    feed(quality, 200, fast);
+    quality.interrupt();
+    settle(quality);
+    feed(quality, 239, fast);
+    expect(changes).toEqual([]);
+    quality.record(fast);
+    expect(changes).toEqual([[1, 0]]);
+  });
+});
+
+describe('subida fallida', () => {
+  function failedUpgrade(quality: Quality): void {
+    feed(quality, 240, fast);
+    settle(quality);
+    feed(quality, 30, slow);
+  }
+
+  it('si el nivel mejor no aguanta, la subida siguiente se retrasa 1,800 cuadros', () => {
+    const { quality, changes } = make({}, 1);
+    settle(quality);
+    failedUpgrade(quality);
+    expect(changes).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+    settle(quality);
+    feed(quality, 1790, fast);
+    expect(changes).toHaveLength(2);
+    feed(quality, 300, fast);
+    expect(changes).toHaveLength(3);
+    expect(changes[2]).toEqual([1, 0]);
+  });
+
+  it('cada fallo seguido duplica la espera, hasta un tope de 8 veces', () => {
+    const { quality, changes } = make({}, 1);
+    settle(quality);
+    failedUpgrade(quality);
+    settle(quality);
+    feed(quality, 1800 + 240, fast);
+    expect(changes).toHaveLength(3);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toHaveLength(4);
+    settle(quality);
+    feed(quality, 3000, fast);
+    expect(changes).toHaveLength(4);
+    feed(quality, 700, fast);
+    expect(changes).toHaveLength(5);
+  });
+
+  it('una subida que aguanta la prueba no castiga la siguiente bajada', () => {
+    const { quality, changes } = make({}, 1);
+    settle(quality);
+    feed(quality, 240, fast);
+    feed(quality, 700, fast);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+    settle(quality);
+    feed(quality, 240, fast);
+    expect(changes).toHaveLength(3);
+  });
+});
+
+describe('fijar el nivel', () => {
+  it('lock lleva al nivel pedido y deja de adaptar', () => {
+    const { quality, changes } = make();
+    quality.lock(lowestQualityLevel.index);
+    expect(quality.level()).toBe(lowestQualityLevel);
+    expect(quality.isLocked()).toBe(true);
+    feed(quality, 1000, fast);
+    expect(quality.level()).toBe(lowestQualityLevel);
+    expect(changes).toEqual([[0, 3]]);
+  });
+
+  it('con el nivel fijado, ni los cuadros lentos ni los rápidos lo mueven', () => {
+    const { quality } = make();
+    quality.lock(2);
+    feed(quality, 500, slow);
+    feed(quality, 500, fast);
+    expect(quality.level().index).toBe(2);
+  });
+
+  it('al soltarlo vuelve a adaptar desde el nivel en que quedó', () => {
+    const { quality, changes } = make();
+    quality.lock(2);
+    quality.lock(null);
+    expect(quality.isLocked()).toBe(false);
+    settle(quality);
+    feed(quality, 240, fast);
+    expect(changes).toEqual([
+      [0, 2],
+      [2, 1],
+    ]);
+  });
+
+  it('acota un índice fuera de rango', () => {
+    const { quality } = make();
+    quality.lock(99);
+    expect(quality.level()).toBe(lowestQualityLevel);
+    quality.lock(-4);
+    expect(quality.level()).toBe(highestQualityLevel);
+  });
+});
+
+describe('cuadros con marca de tiempo', () => {
+  it('frame deriva el tiempo entre cuadros', () => {
+    const { quality, changes } = make();
+    let time = 0;
+    for (let index = 0; index < 8 + 31; index += 1) {
+      quality.frame(time);
+      time += slow;
+    }
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('un hueco largo no cuenta como cuadro lento y reinicia el asentamiento', () => {
+    const { quality, changes } = make();
+    let time = 0;
+    for (let index = 0; index < 100; index += 1) {
+      quality.frame(time);
+      time += fast;
+    }
+    time += 5000;
+    for (let index = 0; index < 4; index += 1) {
+      quality.frame(time);
+      time += fast;
+    }
+    expect(changes).toEqual([]);
+  });
+
+  it('interrupt reinicia la medición del intervalo y deja asentar los cuadros siguientes', () => {
+    const { quality, changes } = make();
+    quality.frame(0);
+    quality.interrupt();
+    quality.frame(900);
+    for (let index = 0; index < 8; index += 1) quality.record(500);
+    expect(changes).toEqual([]);
+  });
+});
+
+describe('avisos', () => {
+  it('entrega el nivel nuevo y el anterior, y deja de avisar a quien se da de baja', () => {
+    const quality = createQuality();
+    const seen: string[] = [];
+    const stop = quality.subscribe((level, previous) => seen.push(`${previous.name}>${level.name}`));
+    settle(quality);
+    feed(quality, 30, slow);
+    stop();
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(seen).toEqual(['high>medium']);
+    expect(quality.level().index).toBe(2);
+  });
+
+  it('acepta un nivel inicial y lo acota', () => {
+    expect(createQuality({ initialLevel: 2 }).level().index).toBe(2);
+    expect(createQuality({ initialLevel: 40 }).level()).toBe(lowestQualityLevel);
+  });
+});

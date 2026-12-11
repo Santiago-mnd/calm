@@ -1,0 +1,442 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createPerf,
+  describeAgent,
+  firstContentfulPaintMs,
+  formatPerfReport,
+  groupDrops,
+  percentile,
+  summarize,
+  type Perf,
+  type PerfOptions,
+} from '../../src/lib/perf';
+
+const frameMs = 1000 / 60;
+
+function make(options: PerfOptions = {}): Perf {
+  return createPerf({ userAgent: '', dpr: 2, posterMs: 0, ...options });
+}
+
+function feed(perf: Perf, from: number, count: number, step = frameMs): number {
+  let time = from;
+  for (let index = 0; index < count; index += 1) {
+    perf.frame(time);
+    time += step;
+  }
+  return time;
+}
+
+describe('percentile y summarize', () => {
+  it('usa el rango más cercano', () => {
+    const hundred = Array.from({ length: 100 }, (_, index) => index + 1);
+    expect(percentile(hundred, 50)).toBe(50);
+    expect(percentile(hundred, 95)).toBe(95);
+    expect(percentile([10, 20, 30, 40], 50)).toBe(20);
+    expect(percentile([10, 20, 30, 40], 95)).toBe(40);
+    expect(percentile([7], 95)).toBe(7);
+    expect(percentile([], 95)).toBe(0);
+  });
+
+  it('resume con p50, p95, máximo y fps del tiempo medido', () => {
+    const stats = summarize([10, 20, 30, 40]);
+    expect(stats).toEqual({ samples: 4, fps: 40, p50Ms: 20, p95Ms: 40, maxMs: 40 });
+  });
+
+  it('un caso sin muestras da ceros y no NaN', () => {
+    expect(summarize([])).toEqual({ samples: 0, fps: 0, p50Ms: 0, p95Ms: 0, maxMs: 0 });
+  });
+
+  it('el p95 detecta una cola de cuadros lentos que el p50 no ve', () => {
+    const deltas = [...Array.from({ length: 90 }, () => 16.7), ...Array.from({ length: 10 }, () => 40)];
+    const stats = summarize(deltas);
+    expect(stats.p50Ms).toBe(16.7);
+    expect(stats.p95Ms).toBe(40);
+  });
+});
+
+describe('groupDrops', () => {
+  it('agrupa tres o más cuadros seguidos sobre 22 ms en una sola caída', () => {
+    expect(groupDrops([16, 30, 31, 32, 16])).toEqual({ drops: 1, droppedFrames: 3, slowFrames: 3 });
+    expect(groupDrops([30, 30, 30, 30, 30, 16])).toEqual({ drops: 1, droppedFrames: 5, slowFrames: 5 });
+  });
+
+  it('dos cuadros lentos seguidos no son una caída', () => {
+    expect(groupDrops([16, 30, 30, 16, 30, 30, 16])).toEqual({ drops: 0, droppedFrames: 0, slowFrames: 4 });
+  });
+
+  it('cuenta cada racha por separado', () => {
+    const deltas = [30, 30, 30, 16, 16, 40, 40, 40, 40];
+    expect(groupDrops(deltas)).toEqual({ drops: 2, droppedFrames: 7, slowFrames: 7 });
+  });
+
+  it('exactamente 22 ms no cuenta como lento', () => {
+    expect(groupDrops([22, 22, 22, 22]).slowFrames).toBe(0);
+    expect(groupDrops([22.01, 22.01, 22.01]).drops).toBe(1);
+  });
+
+  it('un corte parte la racha en dos', () => {
+    expect(groupDrops([30, 30, 30, 30], [2]).drops).toBe(0);
+    expect(groupDrops([30, 30, 30, 30], [1]).drops).toBe(1);
+    expect(groupDrops([30, 30, 30, 30, 30, 30], [3]).drops).toBe(2);
+  });
+});
+
+describe('createPerf: cuadros', () => {
+  it('cuenta solo los cuadros dibujados que le avisan y devuelve el tiempo de cada uno', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    expect(perf.frame(0)).toBeNull();
+    expect(perf.frame(16)).toBe(16);
+    expect(perf.frame(33)).toBe(17);
+    const [window] = perf.report(40).windows;
+    expect(window?.frames).toBe(3);
+    expect(window?.samples).toBe(2);
+  });
+
+  it('no mide dos veces el mismo instante ni un reloj que retrocede', () => {
+    const perf = make();
+    perf.frame(100);
+    expect(perf.frame(100)).toBeNull();
+    expect(perf.frame(90)).toBeNull();
+    expect(perf.frame(106)).toBe(16);
+  });
+
+  it('un hueco largo no cuenta como cuadro lento y queda anotado como corte', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.frame(0);
+    perf.frame(16);
+    expect(perf.frame(5016)).toBeNull();
+    expect(perf.frame(5032)).toBe(16);
+    const [window] = perf.report(5100).windows;
+    expect(window?.gaps).toBe(1);
+    expect(window?.slowFrames).toBe(0);
+    expect(window?.maxMs).toBe(16);
+  });
+
+  it('interrupt evita medir el intervalo entre dos tramos de dibujo', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.frame(0);
+    perf.frame(16);
+    perf.interrupt();
+    expect(perf.frame(400)).toBeNull();
+    expect(perf.frame(416)).toBe(16);
+    expect(perf.report(500).windows[0]?.gaps).toBe(1);
+  });
+
+  it('un corte separa las rachas: dos y dos cuadros lentos no suman una caída', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    let time = 0;
+    perf.frame(time);
+    for (const step of [30, 30]) perf.frame((time += step));
+    perf.interrupt();
+    perf.frame((time += 300));
+    for (const step of [30, 30]) perf.frame((time += step));
+    const [window] = perf.report(time).windows;
+    expect(window?.slowFrames).toBe(4);
+    expect(window?.drops).toBe(0);
+  });
+
+  it('cuenta las caídas agrupadas de una ventana', () => {
+    const perf = make();
+    perf.start('touch', 0);
+    let time = 0;
+    perf.frame(time);
+    for (const step of [16, 16, 40, 41, 42, 16, 16, 30, 30, 16, 50, 50, 50, 50]) perf.frame((time += step));
+    const [window] = perf.report(time).windows;
+    expect(window?.drops).toBe(2);
+    expect(window?.droppedFrames).toBe(7);
+    expect(window?.slowFrames).toBe(9);
+  });
+});
+
+describe('createPerf: ventanas', () => {
+  it('una ventana de 20 s se cierra sola con el primer cuadro que la completa', () => {
+    const perf = make();
+    perf.start('rest', 1000);
+    const end = feed(perf, 1000, 1201);
+    expect(end).toBeGreaterThan(21000);
+    expect(perf.live(end)).toBeNull();
+    const [window] = perf.report(end).windows;
+    expect(window?.name).toBe('rest');
+    expect(window?.running).toBe(false);
+    expect(window?.wallMs).toBeGreaterThanOrEqual(20000);
+    expect(window?.wallMs).toBeLessThan(20020);
+    expect(window?.fps).toBeCloseTo(60, 1);
+    expect(window?.p50Ms).toBeCloseTo(frameMs, 5);
+    expect(window?.p95Ms).toBeCloseTo(frameMs, 5);
+    expect(window?.drops).toBe(0);
+  });
+
+  it('tras cerrarse no cuenta más cuadros', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    const end = feed(perf, 0, 1300);
+    const [window] = perf.report(end).windows;
+    expect(window?.frames).toBe(1201);
+  });
+
+  it('dentro de la ventana, lo medido refleja un p95 malo aunque el p50 sea bueno', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    let time = 0;
+    perf.frame(time);
+    for (let index = 0; index < 100; index += 1) perf.frame((time += index % 10 === 0 ? 40 : 16));
+    const [window] = perf.report(time).windows;
+    expect(window?.p50Ms).toBe(16);
+    expect(window?.p95Ms).toBe(40);
+  });
+
+  it('la ventana larga no se cierra sola y reparte las medidas por tramos de 30 s', () => {
+    const perf = make();
+    perf.start('long', 0);
+    let time = feed(perf, 0, 1500, 20);
+    time = feed(perf, time, 1000, 30);
+    expect(perf.live(time)?.name).toBe('long');
+    const [window] = perf.report(time).windows;
+    expect(window?.running).toBe(true);
+    expect(window?.segments.length).toBe(2);
+    expect(window?.segments[0]?.p95Ms).toBe(20);
+    expect(window?.segments[1]?.p95Ms).toBe(30);
+    expect(window?.segments[1]?.startMs).toBe(30000);
+  });
+
+  it('stop cierra a mano y deja la ventana en el reporte', () => {
+    const perf = make();
+    perf.start('touch', 0);
+    feed(perf, 0, 100);
+    perf.stop(2000);
+    expect(perf.live(2000)).toBeNull();
+    const [window] = perf.report(9999).windows;
+    expect(window?.running).toBe(false);
+    expect(window?.wallMs).toBe(2000);
+  });
+
+  it('empezar otra ventana cierra la anterior, y repetir una la reemplaza', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    feed(perf, 0, 30);
+    perf.start('scroll', 1000);
+    feed(perf, 1000, 30);
+    perf.stop(2000);
+    perf.start('rest', 3000);
+    feed(perf, 3000, 10);
+    perf.stop(3500);
+    const windows = perf.report(4000).windows;
+    expect(windows.map((entry) => entry.name)).toEqual(['rest', 'scroll']);
+    expect(windows[0]?.startedAtMs).toBe(3000);
+  });
+
+  it('ordena el reporte como reposo, scroll, toques y recorrido largo', () => {
+    const perf = make();
+    for (const name of ['long', 'touch', 'scroll', 'rest'] as const) {
+      perf.start(name, 0);
+      perf.stop(10);
+    }
+    expect(perf.report(20).windows.map((entry) => entry.name)).toEqual(['rest', 'scroll', 'touch', 'long']);
+  });
+
+  it('una ventana sin cuadros lo dice con ceros y no con NaN', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.stop(20000);
+    const [window] = perf.report(20000).windows;
+    expect(window?.frames).toBe(0);
+    expect(window?.samples).toBe(0);
+    expect(window?.fps).toBe(0);
+    expect(window?.p95Ms).toBe(0);
+  });
+
+  it('descarta cuadros anteriores al inicio de la ventana', () => {
+    const perf = make();
+    perf.frame(90);
+    perf.start('rest', 100);
+    perf.frame(95);
+    perf.frame(110);
+    expect(perf.report(120).windows[0]?.frames).toBe(1);
+  });
+
+  it('al llegar al tope de muestras deja de guardar y lo avisa', () => {
+    const perf = make({ maxSamples: 10 });
+    perf.start('long', 0);
+    feed(perf, 0, 50);
+    const [window] = perf.report(1000).windows;
+    expect(window?.samples).toBe(10);
+    expect(window?.truncated).toBe(true);
+    expect(window?.frames).toBe(50);
+  });
+
+  it('live da el avance sin ordenar las muestras', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    feed(perf, 0, 61);
+    const live = perf.live(1000);
+    expect(live?.label).toBe('Reposo');
+    expect(live?.durationMs).toBe(20000);
+    expect(live?.elapsedMs).toBe(1000);
+    expect(live?.frames).toBe(61);
+    expect(live?.fps).toBeCloseTo(60, 1);
+    expect(live?.slowFrames).toBe(0);
+  });
+});
+
+describe('createPerf: póster y datos del dispositivo', () => {
+  it('mide del póster al primer cuadro vivo', () => {
+    const perf = make({ posterMs: 400 });
+    perf.frame(2230);
+    perf.frame(2246);
+    expect(perf.report(3000).posterToLiveMs).toEqual([1830]);
+    expect(perf.report(3000).posterReference).toBe('indicado a mano');
+  });
+
+  it('suma una medida por cada recuperación tras perder el contexto', () => {
+    const perf = make({ posterMs: 0 });
+    perf.frame(1500);
+    perf.frame(1516);
+    perf.posterShown(5000);
+    perf.frame(5320);
+    perf.frame(5336);
+    expect(perf.report(6000).posterToLiveMs).toEqual([1500, 320]);
+  });
+
+  it('sin posterMs usa el primer contenido pintado si existe y si no, el inicio de la navegación', () => {
+    const withPaint = createPerf({
+      userAgent: '',
+      dpr: 1,
+      paintSource: { getEntriesByName: () => [{ startTime: 350 }] },
+    });
+    withPaint.frame(1350);
+    expect(withPaint.report(2000).posterToLiveMs).toEqual([1000]);
+    expect(withPaint.report(2000).posterReference).toBe('primer contenido pintado');
+    const withoutPaint = createPerf({ userAgent: '', dpr: 1, paintSource: { getEntriesByName: () => [] } });
+    withoutPaint.frame(1350);
+    expect(withoutPaint.report(2000).posterToLiveMs).toEqual([1350]);
+    expect(withoutPaint.report(2000).posterReference).toBe('inicio de la navegación');
+  });
+
+  it('lee el primer contenido pintado de una fuente de rendimiento', () => {
+    expect(firstContentfulPaintMs({ getEntriesByName: () => [{ startTime: 120.5 }] })).toBe(120.5);
+    expect(firstContentfulPaintMs({ getEntriesByName: () => [] })).toBeNull();
+  });
+
+  it('guarda sistema, navegador y DPR del entorno y deja campos libres', () => {
+    const ua =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1';
+    const perf = createPerf({ userAgent: ua, dpr: 3, posterMs: 0 });
+    perf.setInfo('device', 'iPhone 15');
+    perf.setInfo('canvas', '585x1266');
+    perf.setInfo('passes', 1);
+    const { info } = perf.report(0);
+    expect(info['system']).toBe('iOS 18.2');
+    expect(info['browser']).toBe('Safari 18.2');
+    expect(info['dpr']).toBe('3');
+    expect(info['device']).toBe('iPhone 15');
+    expect(info['canvas']).toBe('585x1266');
+    expect(info['passes']).toBe('1');
+  });
+
+  it('anota el nivel de calidad al empezar y al terminar cada ventana', () => {
+    const perf = make();
+    perf.setInfo('quality', 'alta');
+    perf.start('rest', 0);
+    feed(perf, 0, 10);
+    perf.setInfo('quality', 'baja');
+    perf.stop(500);
+    expect(perf.report(500).windows[0]?.quality).toEqual({ start: 'alta', end: 'baja' });
+  });
+});
+
+describe('describeAgent', () => {
+  it('reconoce los entornos de prueba más comunes', () => {
+    expect(
+      describeAgent(
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+      ),
+    ).toEqual({ system: 'Android 14', browser: 'Chrome 130.0.0.0' });
+    expect(
+      describeAgent(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+      ),
+    ).toEqual({ system: 'macOS', browser: 'Safari 18.1' });
+    expect(
+      describeAgent(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1',
+      ),
+    ).toEqual({ system: 'iOS 17.6', browser: 'Chrome (iOS) 130.0.6723.90' });
+    expect(describeAgent('')).toEqual({ system: 'desconocido', browser: 'desconocido' });
+  });
+});
+
+describe('createPerf: avisos', () => {
+  it('avisa al empezar, al cerrar y cada medio segundo mientras corre', () => {
+    const perf = make({ notifyEveryMs: 500 });
+    let calls = 0;
+    const stop = perf.subscribe(() => {
+      calls += 1;
+    });
+    perf.start('rest', 0);
+    expect(calls).toBe(1);
+    feed(perf, 0, 61);
+    const periodic = calls;
+    expect(periodic).toBeGreaterThanOrEqual(3);
+    expect(periodic).toBeLessThanOrEqual(4);
+    perf.stop(1000);
+    expect(calls).toBe(periodic + 1);
+    stop();
+    perf.start('rest', 2000);
+    expect(calls).toBe(periodic + 1);
+  });
+
+  it('sin ventana activa no avisa por cada cuadro', () => {
+    const perf = make();
+    perf.frame(0);
+    let calls = 0;
+    perf.subscribe(() => {
+      calls += 1;
+    });
+    feed(perf, 16, 100);
+    expect(calls).toBe(0);
+  });
+});
+
+describe('formatPerfReport', () => {
+  it('arma un texto para pegar con datos, póster y ventanas', () => {
+    const perf = createPerf({ userAgent: '', dpr: 3, posterMs: 0 });
+    perf.setInfo('device', 'iPhone 15');
+    perf.setInfo('quality', '1');
+    perf.start('rest', 0);
+    const end = feed(perf, 1800, 1300);
+    perf.stop(end);
+    const text = formatPerfReport(perf.report(end));
+    expect(text).toContain('Calm · medidor ?perf');
+    expect(text).toContain('Dispositivo: iPhone 15');
+    expect(text).toContain('DPR: 3');
+    expect(text).toContain('Póster → primer cuadro vivo: 1800 ms (desde el indicado a mano)');
+    expect(text).toContain('Reposo · ');
+    expect(text).toMatch(/fps: 60\.0 · p50: 16\.7 ms · p95: 16\.7 ms/);
+    expect(text).toContain('caídas agrupadas (3 o más cuadros seguidos sobre 22 ms): 0 (0 cuadros)');
+    expect(text).toContain('calidad: 1 → 1');
+  });
+
+  it('dice cuando falta el dispositivo, el cuadro vivo o las ventanas', () => {
+    const text = formatPerfReport(make().report(0));
+    expect(text).toContain('Dispositivo: sin anotar');
+    expect(text).toContain('sin cuadro vivo todavía');
+    expect(text).toContain('Sin ventanas medidas todavía');
+  });
+
+  it('imprime los tramos solo si hay más de uno', () => {
+    const perf = make();
+    perf.start('long', 0);
+    const end = feed(perf, 0, 3600, 20);
+    const text = formatPerfReport(perf.report(end));
+    expect(text).toContain('por tramos:');
+    expect(text).toContain('30.0 s: fps');
+    const short = make();
+    short.start('rest', 0);
+    feed(short, 0, 100);
+    expect(formatPerfReport(short.report(2000))).not.toContain('por tramos:');
+  });
+});
