@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Calm: página de escucha del audio</title>
+<style>
+  :root { color-scheme: light; --paper: #f3ecdf; --ink: #2b2a28; --line: #c9bfae; --accent: #3c5a63; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px 64px; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; }
+  h1 { font-size: 1.25rem; margin: 0 0 4px; }
+  p { margin: 0 0 12px; }
+  .note { color: #5a564f; font-size: 0.9rem; }
+  section { border-top: 1px solid var(--line); padding: 16px 0; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  button { min-height: 44px; min-width: 44px; padding: 8px 16px; margin: 0 8px 8px 0; font: inherit; color: var(--ink); background: transparent; border: 2px solid var(--ink); border-radius: 6px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  label { display: block; margin: 0 0 8px; }
+  select, input { font: inherit; padding: 6px 8px; min-height: 36px; border: 1px solid var(--ink); background: #fffaf0; color: var(--ink); border-radius: 4px; }
+  input { width: 6rem; }
+  output { font-variant-numeric: tabular-nums; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: #5a564f; }
+  dd { margin: 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Calm: página de escucha del audio</h1>
+  <p class="note">Herramienta de prueba del acto II. No forma parte del sitio. Usa los mismos módulos de <code>src/lib/audio/</code>, compilados en <code>listen.js</code>. Sirve mejor con audífonos para oír el estéreo.</p>
+
+  <section aria-labelledby="sound-title">
+    <h2 id="sound-title">Sonido</h2>
+    <button id="toggle" type="button" aria-pressed="false">Encender sonido</button>
+    <p id="status" role="status">Estado: apagado.</p>
+    <label>Ambiente
+      <select id="ambient">
+        <option value="procedural">Procedural (goteo lejano y agua que escurre)</option>
+        <option value="recording">Grabación CC0 candidata (water trickle, FractalStudios)</option>
+      </select>
+    </label>
+  </section>
+
+  <section aria-labelledby="drops-title">
+    <h2 id="drops-title">Gotas</h2>
+    <button id="one" type="button">Una gota al azar</button>
+    <button id="burst" type="button">Ráfaga (12 gotas en 2 s)</button>
+    <button id="sweep" type="button">Barrido de izquierda a derecha</button>
+    <button id="dense" type="button">Ráfaga densa (80 gotas en 1 s)</button>
+    <p class="note">La ráfaga densa sirve para comprobar que el intervalo mínimo, el tope de voces y el limitador contienen el sonido.</p>
+  </section>
+
+  <section aria-labelledby="limits-title">
+    <h2 id="limits-title">Límites</h2>
+    <label>Máximo de voces <input id="voices" type="number" min="1" max="16" step="1" value="5"></label>
+    <label>Intervalo mínimo (ms) <input id="interval" type="number" min="0" max="500" step="10" value="90"></label>
+    <label>Robo de voz
+      <select id="steal">
+        <option value="quietest">La más baja</option>
+        <option value="oldest">La más antigua</option>
+        <option value="reject">Descartar la nueva</option>
+      </select>
+    </label>
+    <p class="note">Al cambiar un límite o el ambiente se vuelve a crear el audio y queda apagado.</p>
+  </section>
+
+  <section aria-labelledby="count-title">
+    <h2 id="count-title">Cuenta</h2>
+    <dl>
+      <dt>Pedidas</dt><dd><output id="asked">0</output></dd>
+      <dt>Sonaron</dt><dd><output id="played">0</output></dd>
+      <dt>Descartadas</dt><dd><output id="skipped">0</output></dd>
+      <dt>Ambiente</dt><dd><output id="source">sin cargar</output></dd>
+    </dl>
+    <button id="reset" type="button">Reiniciar la cuenta</button>
+  </section>
+</main>
+
+<script type="module">
+import { createAudio } from './listen.js';
+
+const labels = {
+  off: 'apagado',
+  loading: 'cargando',
+  on: 'sonando',
+  interrupted: 'interrumpido: toca el botón para reanudar',
+};
+
+const toggle = document.getElementById('toggle');
+const status = document.getElementById('status');
+const counters = {
+  asked: document.getElementById('asked'),
+  played: document.getElementById('played'),
+  skipped: document.getElementById('skipped'),
+  source: document.getElementById('source'),
+};
+const fields = {
+  ambient: document.getElementById('ambient'),
+  voices: document.getElementById('voices'),
+  interval: document.getElementById('interval'),
+  steal: document.getElementById('steal'),
+};
+
+let audio = null;
+let asked = 0;
+let played = 0;
+let timers = [];
+
+function render() {
+  const state = audio.state;
+  toggle.setAttribute('aria-pressed', String(state !== 'off'));
+  toggle.textContent = state === 'off' ? 'Encender sonido' : 'Apagar sonido';
+  status.textContent = audio.failure ? 'Estado: apagado. El sonido no está disponible en este navegador.' : 'Estado: ' + labels[state] + '.';
+}
+
+function renderCounts() {
+  counters.asked.textContent = String(asked);
+  counters.played.textContent = String(played);
+  counters.skipped.textContent = String(asked - played);
+}
+
+function ambientConfig() {
+  if (fields.ambient.value === 'recording') {
+    counters.source.textContent = 'grabación (con respaldo procedural)';
+    return { kind: 'recording', urls: ['./ambient-trickle.m4a', './ambient-trickle.mp3'] };
+  }
+  counters.source.textContent = 'procedural';
+  return { kind: 'procedural' };
+}
+
+function create() {
+  clearTimers();
+  if (audio) audio.destroy();
+  audio = createAudio({
+    ambient: ambientConfig(),
+    voices: {
+      maxVoices: Math.max(1, Number(fields.voices.value) || 5),
+      minIntervalSeconds: Math.max(0, Number(fields.interval.value) || 0) / 1000,
+      steal: fields.steal.value,
+    },
+  });
+  audio.subscribe(render);
+  render();
+}
+
+function clearTimers() {
+  for (const id of timers) clearTimeout(id);
+  timers = [];
+}
+
+function drop(x, intensity) {
+  asked += 1;
+  const sounded = audio.drop({ x, y: 0.5 + Math.random() * 0.4, intensity, timeMs: performance.now() });
+  if (sounded) played += 1;
+  renderCounts();
+}
+
+function schedule(count, spanMs, makeEvent) {
+  for (let index = 0; index < count; index += 1) {
+    const id = setTimeout(() => {
+      const event = makeEvent(index, count);
+      drop(event.x, event.intensity);
+    }, (spanMs / count) * index);
+    timers.push(id);
+  }
+}
+
+toggle.addEventListener('click', () => audio.toggle());
+document.getElementById('one').addEventListener('click', () => drop(Math.random(), 0.2 + Math.random() * 0.7));
+document.getElementById('burst').addEventListener('click', () => schedule(12, 2000, () => ({ x: Math.random(), intensity: 0.2 + Math.random() * 0.7 })));
+document.getElementById('sweep').addEventListener('click', () => schedule(12, 2000, (index, count) => ({ x: index / (count - 1), intensity: 0.55 })));
+document.getElementById('dense').addEventListener('click', () => schedule(80, 1000, () => ({ x: Math.random(), intensity: 0.2 + Math.random() * 0.7 })));
+document.getElementById('reset').addEventListener('click', () => {
+  asked = 0;
+  played = 0;
+  renderCounts();
+});
+for (const field of Object.values(fields)) field.addEventListener('change', create);
+
+create();
+renderCounts();
+</script>
+</body>
+</html>

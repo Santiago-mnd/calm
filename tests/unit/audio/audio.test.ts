@@ -186,4 +186,31 @@ describe('createAudio', () => {
     expect(audio.failure).toBe('unavailable');
     expect(states).toEqual(['off']);
   });
+
+  it('con las dependencias por defecto usa AudioContext, el reloj y el hilo del navegador', async () => {
+    const instances: StubContext[] = [];
+    class StubContext extends FakeAudioContext {
+      constructor(readonly options?: { latencyHint?: string }) {
+        super();
+        instances.push(this);
+      }
+    }
+    vi.stubGlobal('AudioContext', StubContext);
+    try {
+      const audio = createAudio();
+      expect(instances).toHaveLength(0);
+      audio.toggle();
+      expect(instances).toHaveLength(1);
+      expect(instances[0]?.options?.latencyHint).toBe('interactive');
+      expect(instances[0]?.resumeCalls).toBe(1);
+      const started = Date.now();
+      while (audio.state !== 'on' && Date.now() - started < 8000) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(audio.state).toBe('on');
+      expect(audio.drop({ x: 0.3, y: 0.6, intensity: 0.5, timeMs: performance.now() })).toBe(true);
+      expect(instances[0]?.buffers.some((buffer) => buffer.numberOfChannels === 2 && buffer.sampleRate === 22050)).toBe(true);
+      audio.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
