@@ -1,4 +1,5 @@
 import { limits } from '../../paint/limits';
+import dropsChunk from './drops.glsl?raw';
 import fullscreenVertex from './fullscreen.vert?raw';
 import noiseChunk from './noise.glsl?raw';
 import paintFragment from './paint.frag?raw';
@@ -18,6 +19,7 @@ const defines = [
   `#define PUDDLE_ISLETS ${limits.puddleIslets}`,
   `#define SKY_MASSES ${limits.skyMasses}`,
   `#define RESERVES ${limits.reserves}`,
+  `#define DROPS ${limits.drops}`,
 ].join('\n');
 
 export const paintVertexSource = [header, fullscreenVertex].join('\n');
@@ -29,6 +31,7 @@ export const paintFragmentSource = [
   noiseChunk,
   paperChunk,
   pigmentChunk,
+  dropsChunk,
   skyChunk,
   stoneChunk,
   waterChunk,

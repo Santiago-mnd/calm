@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, join, normalize } from 'node:path';
 
-const root = join(import.meta.dirname, '..', 'dist');
+const root = process.env.CALM_DIST ?? join(import.meta.dirname, '..', 'dist');
 const port = Number(process.argv[2] ?? 4417);
 const host = process.argv[3] ?? '127.0.0.1';
 

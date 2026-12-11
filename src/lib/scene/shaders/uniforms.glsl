@@ -32,3 +32,7 @@ uniform vec4 uReflection;
 
 uniform vec4 uReserves[RESERVES];
 uniform int uReserveCount;
+
+uniform vec4 uDropAt[DROPS];
+uniform vec4 uDropShape[DROPS];
+uniform int uDropCount;

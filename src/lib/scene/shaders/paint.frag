@@ -16,15 +16,24 @@ void main() {
   vec3 k = vec3(0.0);
   bool onStone = insideBox(p, uStoneBounds);
   bool onPuddle = insideBox(p, uPuddleBounds);
-  if (onStone || onPuddle) {
+  bool touched = dropsTouch(css);
+  if (onStone || onPuddle || touched) {
     Brush brush = brushAt(css);
+    Ripples rip = Ripples(vec2(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    if (touched) rip = ripplesAt(css, paper, brush);
     float stoneCover = 0.0;
+    float waterCover = 0.0;
     if (onStone) {
       vec4 stone = stonePigment(p, css, paper, brush);
       k += stone.rgb;
       stoneCover = stone.a;
     }
-    if (onPuddle) k += puddlePigment(p, css, paper, brush, stoneCover);
+    if (onPuddle) {
+      Brush wet = brush;
+      if (rip.energy > 0.0004) wet = brushAt(css + rip.shift * 0.4);
+      k += puddlePigment(p, css, paper, wet, stoneCover, rip, waterCover);
+    }
+    if (touched) k += markPigment(rip, paper) * (1.0 - waterCover) * (1.0 - stoneCover);
     k *= reserveMask(css, paper.valley);
   }
   vec3 color = paperColor(paper, css) * exp(-k);

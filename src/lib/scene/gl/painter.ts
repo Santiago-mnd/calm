@@ -1,4 +1,5 @@
 import { Mesh, Program, Renderer, Triangle } from 'ogl';
+import { noDrops, type DropUniforms } from '../../paint/drops';
 import type { ActIIScene } from '../../paint/types';
 import { paintFragmentSource, paintVertexSource } from '../shaders/source';
 import { packScene, type UniformValue } from '../uniforms';
@@ -14,7 +15,7 @@ export interface PainterStats {
 }
 
 export interface Painter {
-  paint(scene: ActIIScene): void;
+  paint(scene: ActIIScene, drops?: DropUniforms): void;
   resize(width: number, height: number, dpr: number): void;
   stats(): PainterStats;
   destroy(): void;
@@ -67,17 +68,22 @@ export function createPainter(canvas: HTMLCanvasElement): Painter | null {
     drawCalls += 1;
   });
 
-  function upload(scene: ActIIScene): void {
-    for (const [name, value] of Object.entries(packScene(scene))) {
+  function assign(values: Record<string, UniformValue>): void {
+    for (const [name, value] of Object.entries(values)) {
       const slot = uniforms[name];
       if (slot) slot.value = value;
       else uniforms[name] = { value };
     }
   }
 
+  function upload(scene: ActIIScene, drops: DropUniforms): void {
+    assign(packScene(scene));
+    assign({ ...drops });
+  }
+
   return {
-    paint(scene) {
-      upload(scene);
+    paint(scene, drops = noDrops) {
+      upload(scene, drops);
       drawCalls = 0;
       renderer.render({ scene: mesh, sort: false, frustumCull: false });
       lastFrameDrawCalls = drawCalls;

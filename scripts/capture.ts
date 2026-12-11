@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { launchBrowser } from './browser.ts';
+import { freezeClock, launchBrowser, settleScene } from './browser.ts';
 
 interface Shot {
   readonly name: string;
@@ -34,16 +34,16 @@ try {
       if (message.type() === 'error' || message.type() === 'warning') errors.push(message.text());
     });
     const started = Date.now();
+    await freezeClock(page);
     await page.goto(baseUrl, { waitUntil: 'load' });
-    await page.waitForFunction(() => document.documentElement.dataset.scene !== 'pending', null, { timeout: 120_000 });
-    const scene = await page.evaluate(() => document.documentElement.dataset.scene);
+    const scene = await settleScene(page);
     await page.waitForFunction(
       () => {
         const canvas = document.querySelector('[data-stage] canvas');
         return !canvas || getComputedStyle(canvas).opacity === '1' || document.documentElement.dataset.scene !== 'live';
       },
       null,
-      { timeout: 30_000 },
+      { timeout: 30_000, polling: 200 },
     );
     await page.waitForTimeout(300);
     const file = join(outDir, `${shot.name}.png`);

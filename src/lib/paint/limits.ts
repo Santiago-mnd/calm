@@ -5,6 +5,7 @@ export const limits = {
   puddleIslets: 6,
   skyMasses: 5,
   reserves: 4,
+  drops: 8,
 } as const;
 
 export type Limits = typeof limits;

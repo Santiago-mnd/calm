@@ -45,7 +45,8 @@ float puddleDepthField(vec2 p) {
   return field;
 }
 
-vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stoneCover) {
+vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stoneCover, Ripples rip, out float cover) {
+  cover = 0.0;
   float body = puddleSd(p, brush);
   float sdPx = min(body, isletSd(p, brush)) * uUnit;
   if (sdPx > 40.0) return vec3(0.0);
@@ -54,7 +55,9 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stone
   float damp = noise(p * 2.6 + uNoiseOffset.wx + 3.0);
   float wet = smoothstep(0.45, 0.6, uPuddleEdge.x + 0.8 * damp);
   Edge edge = washEdge(sdPx, wet, uPuddleEdge.z, paper, brush);
+  cover = edge.cover;
   if (edge.cover <= 0.001) return vec3(0.0);
+  vec2 lift = rip.shift / uUnit;
 
   float field = puddleDepthField(p);
   float depth = smoothstep(0.0, uPuddleTone.z, -body) * smoothstep(0.1, 0.85, field);
@@ -65,7 +68,7 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stone
   Edge inner = washEdge(innerSd, smoothstep(0.0, 0.25, damp), 0.45, paper, brush);
   float glaze = uPuddleTone.y * 0.2 * (inner.cover + 0.5 * inner.rim) * strokes;
 
-  vec2 sky = skyField(vec2(p.x * 0.85, (below + 0.1) * uReflection.y));
+  vec2 sky = skyField(vec2((p.x + lift.x) * 0.85, (below + lift.y + 0.1) * uReflection.y));
   glaze += uPuddleTone.y * uReflection.x * depth * ((sky.x - 0.5) * 0.3 - sky.y * 0.16);
   float reach = (p.x - uStoneFrame.x) / uStoneFrame.z;
   glaze += uPuddleTone.y * 0.12 * depth * smoothstep(-1.3, 0.1, reach);
@@ -73,7 +76,7 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stone
   float unitPx = uStoneFrame.z * uUnit;
   float belowPx = max(below, 0.0) * uUnit;
   float ripple = uSky.w * (2.4 * brush.drag + brush.bristle);
-  vec2 mirrored = vec2(p.x + ripple, uPuddleEdge.w - max(below, 0.0) / uReflection.w);
+  vec2 mirrored = vec2(p.x + ripple + lift.x, uPuddleEdge.w - max(below + lift.y, 0.0) / uReflection.w);
   float mirrorPx = max(outlineSd(stoneLocal(mirrored)) * unitPx + 9.0 * brush.feather, -below * uUnit);
   Edge mirror = washEdge(mirrorPx, smoothstep(0.1, 0.35, damp), 0.6, paper, brush);
   float fade = exp(-belowPx / (unitPx * 0.3));
@@ -85,5 +88,10 @@ vec3 puddlePigment(vec2 p, vec2 css, PaperSample paper, Brush brush, float stone
   float amount = uPuddleTone.w * mix(0.5, 0.25, depth);
   float settle = granulate(paper, amount);
   vec3 k = max(wash, 0.0) * settle * uPigmentLight + tint(max(glaze, 0.0) * settle, 0.25 + 0.5 * brush.pool);
+
+  float swell = clamp(rip.height, -1.0, 1.0);
+  k *= (1.0 - 0.5 * max(swell, 0.0) + 0.6 * max(-swell, 0.0)) * (1.0 - 0.7 * rip.clear);
+  float pooled = 0.5 + 0.5 * smoothstep(0.0, 0.8, 1.2 * paper.valley + 0.6 * max(brush.pool + 0.2, 0.0));
+  k += tint((0.5 * rip.front * pooled + 0.4 * rip.rim) * settle, 0.35) * edge.cover;
   return k * (1.0 - smoothstep(0.4, 0.95, stoneCover) * 0.94);
 }

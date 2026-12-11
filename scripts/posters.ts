@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { launchBrowser } from './browser.ts';
+import { freezeClock, launchBrowser, settleScene } from './browser.ts';
 
 interface Poster {
   readonly file: string;
@@ -27,12 +27,13 @@ try {
       deviceScaleFactor: poster.scale,
     });
     const page = await context.newPage();
+    await freezeClock(page);
     await page.goto(baseUrl, { waitUntil: 'load' });
-    await page.waitForFunction(() => document.documentElement.dataset.scene !== 'pending', null, { timeout: 120_000 });
-    const scene = await page.evaluate(() => document.documentElement.dataset.scene);
+    const scene = await settleScene(page);
     if (scene !== 'live') throw new Error(`la escena quedó en «${scene}»; el póster tiene que salir del renderer real`);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-stage] canvas')!).opacity === '1', null, {
       timeout: 30_000,
+      polling: 200,
     });
     await page.addStyleTag({ content: '[data-reserve] { visibility: hidden !important; }' });
     const png = await page.screenshot({ type: 'png' });
