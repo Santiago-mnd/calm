@@ -11,7 +11,7 @@ Referencias: `docs/kickoff/PLAN.md` §4 («Sonido») y §8 (criterios 13 a 17), 
 | Estados, orden del clic, doble activación, apagar mientras carga, interrupciones, límites, volumen, paneo y variación de la gota | Vitest con un `AudioContext` falso escrito a mano (`tests/unit/audio/`) | 172 pruebas en verde con las del ambiente |
 | Ambiente en caliente: elegir, fundido cruzado, fallo, reintento, tope de espera, descarga solo con sonido, apagar a media descarga | Vitest con el mismo `AudioContext` falso y un `fetch` falso que se resuelve a mano (`ambient.test.ts` y `ambient-switch.test.ts`) | Incluidas en las 172 |
 | Forma de la gota y del ambiente (tono que sube, caída exponencial, bucle sin salto, niveles) | Pruebas numéricas sobre las muestras y espectrogramas de un render offline de la síntesis | Coincide con el modelo |
-| Web Audio real en Chromium headless: cambio de ambiente sin silencio, fallo forzado con 404 y reintento, ninguna descarga sin sonido, apagar a media descarga | `tests/unit/audio/browser/listen-check.ts` sobre la página de escucha, con una toma del bus de salida | Primera corrida pendiente de anotar |
+| Web Audio real en Chromium headless: cambio de ambiente sin silencio, fallo forzado con 404 y reintento, ninguna descarga sin sonido, apagar a media descarga | `tests/unit/audio/browser/listen-check.ts` sobre la página de escucha, con una toma del bus de salida | 37 de 37 comprobaciones en Chromium 158 (11-dic-2026) |
 | Niveles, paneo, limitador, interrupción por pestaña oculta y volumen con Web Audio real | Chromium headless sobre la página de escucha (reportes de los encargos 8 y 10) | Medido; nadie lo ha oído |
 | Latencia física y reverberación al oído | Pendiente, la juzga el owner | **Sin verificar** |
 | iPhone: primera apertura, primer clic, modo silencio, regreso tras bloquear, apagar mientras carga | Pendiente, lo prueba el owner (criterio 16) | **Sin verificar** |
@@ -253,6 +253,10 @@ Tope: 500,000 B por archivo.
 Se abre servida por HTTP, por ejemplo `/audio/listen.html` en la vista previa; desde `file://` el módulo no carga. Para oír el estéreo conviene usar audífonos.
 
 Una prueba en Chromium headless, `tests/unit/audio/browser/listen-check.ts`, abre esta página con audio real y mide el bus de salida con un `ScriptProcessorNode` puesto después del limitador. Copia `public/audio/` a una carpeta temporal, la sirve con `scripts/serve.ts` (`CALM_DIST`) en un puerto libre y lo apaga al terminar. No forma parte de `pnpm test`: se corre a mano, un Chromium a la vez.
+
+Lo que comprueba, con audio real y sin flags: que el arranque no descarga la grabación; el cambio en caliente en los dos sentidos y una segunda vez, con la descarga pendiente mientras el procedural sigue sonando y el estado en «sonando»; que volver y alternar no vuelve a descargar; un 404 forzado (prueba el `.m4a`, luego el `.mp3`, marca el fallo y sigue sonando el procedural) y el reintento con éxito; que elegir sin sonido no descarga nada hasta encender; y que apagar a media descarga deja el contexto suspendido y sin tiempo de audio corriendo hasta que se vuelve a encender, cuando suena lo elegido. «Sin silencio» significa que ningún bloque de 21 ms de la salida baja de −60 dBFS durante el fundido y que el nivel medio queda a menos de 4 dB del nivel de diseño (−32.4 dBFS, que es el RMS de 0.03 por la maestra de 0.8). No se compara con el nivel del procedural de ese momento porque el ambiente respira hasta unos 10 dB entre ventanas de 100 ms. La potencia constante del fundido se comprueba con los números de las ganancias en Vitest, no en Chromium.
+
+Límites de esa toma: el `ScriptProcessorNode` corre en el hilo principal, así que un hueco de hasta unos 80 ms entre bloques (visto mientras se decodifica la grabación) refleja el hilo principal y no se sabe si es audible; y no mide cómo suena el fundido.
 
 ```bash
 timeout --foreground 600 node tests/unit/audio/browser/listen-check.ts
