@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createInput, inputLimits, type DropRequest, type InputTarget } from '../../src/lib/scene/input';
+import { createInput, inputLimits, type DropRequest, type InputBounds, type InputTarget } from '../../src/lib/scene/input';
 
 type Handler = (event: never) => void;
 
@@ -11,7 +11,7 @@ interface FakePointer {
   readonly target?: EventTarget | null;
 }
 
-function setup(overrides: { active?: boolean; ignored?: boolean } = {}) {
+function setup(overrides: { active?: boolean; ignored?: boolean; bounds?: InputBounds } = {}) {
   const handlers = new Map<string, Handler[]>();
   const target = {
     addEventListener(type: string, handler: Handler) {
@@ -25,7 +25,7 @@ function setup(overrides: { active?: boolean; ignored?: boolean } = {}) {
   const drops: DropRequest[] = [];
   const input = createInput({
     target,
-    bounds: () => ({ left: 0, top: 0, width: 1000, height: 500 }),
+    bounds: () => overrides.bounds ?? { left: 0, top: 0, width: 1000, height: 500 },
     isActive: () => state.active,
     now: () => state.time,
     ignores: () => state.ignored,
@@ -197,5 +197,61 @@ describe('destroy', () => {
     const { input, handlers } = setup();
     input.destroy();
     expect([...handlers.values()].every((list) => list.length === 0)).toBe(true);
+  });
+});
+
+describe('franja entre el stage y el lienzo', () => {
+  const bounds: InputBounds = { left: 10, top: 20, width: 400, height: 700, paintedHeight: 844 };
+
+  it('un toque bajo el borde del stage cae donde se tocó y no se pega a y = 1', () => {
+    const { state, drops, fire } = setup({ bounds });
+    for (const clientY of [740, 790, 840]) {
+      state.time += 1000;
+      fire('pointerdown', finger(210, clientY));
+      state.time += 50;
+      fire('pointerup', finger(210, clientY));
+    }
+    expect(drops.map((drop) => drop.y)).toEqual([(740 - 20) / 700, (790 - 20) / 700, (840 - 20) / 700]);
+    expect(new Set(drops.map((drop) => drop.y)).size).toBe(3);
+    expect(drops.every((drop) => drop.y > 1)).toBe(true);
+  });
+
+  it('el borde del stage sigue siendo 1 y el borde del lienzo es el tope', () => {
+    const { state, drops, fire } = setup({ bounds });
+    fire('pointerdown', finger(210, 720));
+    state.time += 50;
+    fire('pointerup', finger(210, 720));
+    state.time += 1000;
+    fire('pointerdown', finger(210, 5000));
+    state.time += 50;
+    fire('pointerup', finger(210, 5000));
+    expect(drops[0]?.y).toBe(1);
+    expect(drops[1]?.y).toBeCloseTo((844 - 0) / 700, 9);
+  });
+
+  it('por arriba y por los lados sigue acotado a 0 y 1', () => {
+    const { drops, fire, state } = setup({ bounds });
+    fire('pointerdown', finger(-50, -50));
+    state.time += 50;
+    fire('pointerup', finger(-50, -50));
+    expect(drops[0]).toMatchObject({ x: 0, y: 0 });
+    state.time += 1000;
+    fire('pointerdown', finger(900, 100));
+    state.time += 50;
+    fire('pointerup', finger(900, 100));
+    expect(drops[1]?.x).toBe(1);
+  });
+
+  it('sin alto pintado, o con uno menor al del stage, no pasa de 1', () => {
+    const plain = setup({ bounds: { left: 0, top: 0, width: 400, height: 700 } });
+    plain.fire('pointerdown', finger(100, 900));
+    plain.state.time += 50;
+    plain.fire('pointerup', finger(100, 900));
+    expect(plain.drops[0]?.y).toBe(1);
+    const short = setup({ bounds: { left: 0, top: 0, width: 400, height: 700, paintedHeight: 600 } });
+    short.fire('pointerdown', finger(100, 900));
+    short.state.time += 50;
+    short.fire('pointerup', finger(100, 900));
+    expect(short.drops[0]?.y).toBe(1);
   });
 });

@@ -128,8 +128,8 @@ describe('baja', () => {
   it('baja un nivel por ventana, nunca de golpe, y se detiene en el más bajo', () => {
     const { quality, changes } = make();
     settle(quality);
-    for (let index = 0; index < 3; index += 1) {
-      feed(quality, 30, slow);
+    for (const blockMs of [60, 45, 33]) {
+      feed(quality, 30, blockMs);
       settle(quality);
     }
     expect(changes).toEqual([
@@ -137,7 +137,7 @@ describe('baja', () => {
       [1, 2],
       [2, 3],
     ]);
-    feed(quality, 300, slow);
+    feed(quality, 300, 24);
     expect(quality.level()).toBe(lowestQualityLevel);
     expect(changes).toHaveLength(3);
   });
@@ -201,12 +201,11 @@ describe('sube', () => {
     expect(changes).toEqual([]);
   });
 
-  it('interrupt vacía la ventana de subida a medias', () => {
+  it('interrupt conserva la ventana de subida a medias', () => {
     const { quality, changes } = atMedium();
     feed(quality, 200, fast);
     quality.interrupt();
-    settle(quality);
-    feed(quality, 239, fast);
+    feed(quality, 39, fast);
     expect(changes).toEqual([]);
     quality.record(fast);
     expect(changes).toEqual([[1, 0]]);
@@ -322,28 +321,42 @@ describe('cuadros con marca de tiempo', () => {
     expect(changes).toEqual([[0, 1]]);
   });
 
-  it('un hueco largo no cuenta como cuadro lento y reinicia el asentamiento', () => {
+  it('un hueco largo no cuenta como cuadro lento ni borra la evidencia ya reunida', () => {
+    const { quality, changes } = make();
+    let time = 0;
+    for (let index = 0; index < 8 + 20; index += 1) {
+      quality.frame(time);
+      time += slow;
+    }
+    time += 5000;
+    for (let index = 0; index < 12; index += 1) {
+      quality.frame(time);
+      time += slow;
+    }
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('un hueco largo tampoco cuenta como muestra por sí mismo', () => {
     const { quality, changes } = make();
     let time = 0;
     for (let index = 0; index < 100; index += 1) {
       quality.frame(time);
       time += fast;
-    }
-    time += 5000;
-    for (let index = 0; index < 4; index += 1) {
-      quality.frame(time);
-      time += fast;
+      if (index % 2 === 1) time += 5000;
     }
     expect(changes).toEqual([]);
   });
 
-  it('interrupt reinicia la medición del intervalo y deja asentar los cuadros siguientes', () => {
+  it('interrupt reinicia la medición del intervalo sin pedir otro asentamiento', () => {
     const { quality, changes } = make();
+    settle(quality);
     quality.frame(0);
     quality.interrupt();
     quality.frame(900);
-    for (let index = 0; index < 8; index += 1) quality.record(500);
+    for (let index = 0; index < 29; index += 1) quality.record(slow);
     expect(changes).toEqual([]);
+    quality.record(slow);
+    expect(changes).toEqual([[0, 1]]);
   });
 });
 
@@ -356,7 +369,7 @@ describe('avisos', () => {
     feed(quality, 30, slow);
     stop();
     settle(quality);
-    feed(quality, 30, slow);
+    feed(quality, 30, 24);
     expect(seen).toEqual(['high>medium']);
     expect(quality.level().index).toBe(2);
   });
@@ -364,5 +377,139 @@ describe('avisos', () => {
   it('acepta un nivel inicial y lo acota', () => {
     expect(createQuality({ initialLevel: 2 }).level().index).toBe(2);
     expect(createQuality({ initialLevel: 40 }).level()).toBe(lowestQualityLevel);
+  });
+});
+
+describe('ráfagas', () => {
+  function burst(quality: Quality, startMs: number, frames: number, stepMs: number): number {
+    let time = startMs;
+    for (let index = 0; index < frames; index += 1) {
+      quality.frame(time);
+      time += stepMs;
+    }
+    return time;
+  }
+
+  it('las ráfagas cortas y lentas acumulan evidencia aunque el reposo las separe', () => {
+    const { quality, changes } = make();
+    let time = 0;
+    for (let round = 0; round < 3; round += 1) {
+      time = burst(quality, time, 12, slow) + 400;
+      quality.interrupt();
+    }
+    expect(changes).toEqual([]);
+    burst(quality, time, 12, slow);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('el intervalo entre ráfagas no cuenta como muestra', () => {
+    const withInterrupt = make();
+    const withoutInterrupt = make();
+    let time = 0;
+    for (let round = 0; round < 60; round += 1) {
+      time = burst(withInterrupt.quality, time, 3, fast);
+      burst(withoutInterrupt.quality, time - 3 * fast, 3, fast);
+      withInterrupt.quality.interrupt();
+      time += 400;
+    }
+    expect(withInterrupt.changes).toEqual([]);
+    expect(withoutInterrupt.changes).toEqual([[0, 1]]);
+  });
+
+  it('al cambiar de resolución la evidencia vuelve a empezar', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 25, slow);
+    quality.lock(2);
+    quality.lock(null);
+    settle(quality);
+    feed(quality, 29, slow);
+    expect(changes).toEqual([[0, 2]]);
+    quality.record(slow);
+    expect(changes).toEqual([
+      [0, 2],
+      [2, 3],
+    ]);
+  });
+});
+
+describe('cadencia limitada', () => {
+  it('si la cadencia no mejora después de bajar, no baja más', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, slow);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toEqual([[0, 1]]);
+    settle(quality);
+    feed(quality, 600, slow);
+    expect(changes).toEqual([[0, 1]]);
+    expect(quality.level().index).toBe(1);
+  });
+
+  it('una mejora menor al diez por ciento también cuenta como cadencia limitada', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 40);
+    settle(quality);
+    feed(quality, 30, 37);
+    feed(quality, 300, 37);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('si la cadencia mejora, sigue bajando de nivel en nivel', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 60);
+    settle(quality);
+    feed(quality, 30, 50);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('la mediana del bloque ignora un cuadro suelto muy largo', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 29, 30);
+    quality.record(900);
+    settle(quality);
+    feed(quality, 29, 30);
+    quality.record(20);
+    feed(quality, 200, 30);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('un bloque tranquilo después de bajar no marca el límite', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, slow);
+    settle(quality);
+    feed(quality, 30, fast);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('una subida levanta el límite y la siguiente bajada vuelve a valer', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, slow);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toEqual([[0, 1]]);
+    feed(quality, 480, fast);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 0],
+    ]);
+    settle(quality);
+    feed(quality, 30, slow);
+    expect(changes).toHaveLength(3);
+    expect(changes[2]).toEqual([0, 1]);
   });
 });

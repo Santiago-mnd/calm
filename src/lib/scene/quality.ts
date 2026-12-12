@@ -29,6 +29,7 @@ export interface QualityTuning {
   readonly probationFrames: number;
   readonly retryFrames: number;
   readonly maxRetryFactor: number;
+  readonly cadenceGain: number;
 }
 
 export const defaultQualityTuning: QualityTuning = {
@@ -42,6 +43,7 @@ export const defaultQualityTuning: QualityTuning = {
   probationFrames: 600,
   retryFrames: 1800,
   maxRetryFactor: 8,
+  cadenceGain: 0.1,
 };
 
 export interface QualityOptions {
@@ -74,6 +76,12 @@ export function qualityFromSearch(search: string): number | null {
   return raw !== null && /^[0-3]$/.test(raw) ? Number(raw) : null;
 }
 
+function medianOf(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
+}
+
 function levelAt(index: number): QualityLevel {
   const clamped = Math.min(qualityLevels.length - 1, Math.max(0, Math.round(index)));
   return qualityLevels[clamped] ?? highestQualityLevel;
@@ -89,16 +97,20 @@ export function createQuality(options: QualityOptions = {}): Quality {
   let settle = tuning.settleFrames;
   let downSeen = 0;
   let downSlow = 0;
+  let downTimes: number[] = [];
   let upSeen = 0;
   let upSlow = 0;
   let sinceChange = 0;
   let lastChange: 'up' | 'down' | null = null;
   let failedUpgrades = 0;
   let upBlocked = 0;
+  let cadenceBefore: number | null = null;
+  let cadenceLimited = false;
 
   function resetBlocks(): void {
     downSeen = 0;
     downSlow = 0;
+    downTimes = [];
     upSeen = 0;
     upSlow = 0;
   }
@@ -112,10 +124,15 @@ export function createQuality(options: QualityOptions = {}): Quality {
     sinceChange = 0;
     settle = tuning.settleFrames;
     resetBlocks();
+    if (direction === 'up') {
+      cadenceBefore = null;
+      cadenceLimited = false;
+    }
     for (const listener of [...listeners]) listener(next, previous);
   }
 
-  function degrade(): void {
+  function degrade(blockMs: number): void {
+    cadenceBefore = blockMs;
     if (lastChange === 'up' && sinceChange < tuning.probationFrames) {
       failedUpgrades += 1;
       upBlocked = tuning.retryFrames * Math.min(2 ** (failedUpgrades - 1), tuning.maxRetryFactor);
@@ -134,16 +151,25 @@ export function createQuality(options: QualityOptions = {}): Quality {
     sinceChange += 1;
     if (upBlocked > 0) upBlocked -= 1;
     downSeen += 1;
+    downTimes.push(frameMs);
     if (frameMs > tuning.downMs) downSlow += 1;
     upSeen += 1;
     if (frameMs > tuning.upMs) upSlow += 1;
     if (downSeen >= tuning.downWindow) {
       const slow = downSlow / downSeen > tuning.downShare;
+      const blockMs = medianOf(downTimes);
+      const reference = cadenceBefore;
+      cadenceBefore = null;
       downSeen = 0;
       downSlow = 0;
-      if (slow && current.index < lastIndex) {
-        degrade();
-        return;
+      downTimes = [];
+      if (slow && current.index < lastIndex && !cadenceLimited) {
+        if (reference !== null && blockMs > reference * (1 - tuning.cadenceGain)) {
+          cadenceLimited = true;
+        } else {
+          degrade(blockMs);
+          return;
+        }
       }
     }
     if (upSeen >= tuning.upWindow) {
@@ -156,8 +182,6 @@ export function createQuality(options: QualityOptions = {}): Quality {
 
   function interrupt(): void {
     lastFrameMs = null;
-    settle = tuning.settleFrames;
-    resetBlocks();
   }
 
   return {
@@ -172,11 +196,7 @@ export function createQuality(options: QualityOptions = {}): Quality {
       }
       const delta = timeMs - lastFrameMs;
       lastFrameMs = timeMs;
-      if (delta > maxFrameGapMs) {
-        settle = tuning.settleFrames;
-        resetBlocks();
-        return;
-      }
+      if (delta > maxFrameGapMs) return;
       record(delta);
     },
     interrupt,
@@ -185,6 +205,8 @@ export function createQuality(options: QualityOptions = {}): Quality {
         lockedAt = null;
         settle = tuning.settleFrames;
         resetBlocks();
+        cadenceBefore = null;
+        cadenceLimited = false;
         return;
       }
       lockedAt = levelAt(index).index;

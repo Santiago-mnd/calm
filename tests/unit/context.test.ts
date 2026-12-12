@@ -37,7 +37,9 @@ interface Setup {
   readonly restored: FakePainter[];
   readonly painters: FakePainter[];
   readonly guard: ReturnType<typeof createContextGuard<FakePainter>>;
+  readonly errors: unknown[];
   failNextCreate(): void;
+  throwNextCreate(error: Error): void;
   onRestore(handler: (painter: FakePainter) => void): void;
   alive(): number;
 }
@@ -52,7 +54,9 @@ function setup(
   const restored: FakePainter[] = [];
   const painters: FakePainter[] = [];
   let failNext = false;
+  let throwNext: Error | null = null;
   let restoreHandler: ((painter: FakePainter) => void) | null = null;
+  const errors: unknown[] = [];
   const guard = createContextGuard<FakePainter>({
     target: canvas,
     loop: {
@@ -60,6 +64,12 @@ function setup(
       stop: () => calls.push('loop:stop'),
     },
     createPainter: () => {
+      if (throwNext) {
+        const error = throwNext;
+        throwNext = null;
+        calls.push('create:throw');
+        throw error;
+      }
       if (failNext) {
         failNext = false;
         calls.push('create:null');
@@ -84,6 +94,12 @@ function setup(
     showPoster: () => calls.push('poster:show'),
     hidePoster: () => calls.push('poster:hide'),
     countTextures: (painter) => painter.textures,
+    onLive: () => calls.push('hook:live'),
+    onLost: () => calls.push('hook:lost'),
+    onError: (error) => {
+      errors.push(error);
+      calls.push('hook:error');
+    },
     ...options.overrides,
   });
   return {
@@ -95,6 +111,10 @@ function setup(
     failNextCreate: () => {
       failNext = true;
     },
+    throwNextCreate: (error) => {
+      throwNext = error;
+    },
+    errors,
     onRestore: (handler) => {
       restoreHandler = handler;
     },
@@ -106,7 +126,7 @@ describe('attach', () => {
   it('crea un painter, lo reconstruye con la misma ruta que la recuperación, quita el póster y arranca el bucle', () => {
     const { guard, calls, canvas } = setup();
     expect(guard.attach()).toBe(true);
-    expect(calls).toEqual(['create:1', 'restore:1', 'poster:hide', 'loop:start']);
+    expect(calls).toEqual(['create:1', 'restore:1', 'poster:hide', 'loop:start', 'hook:live']);
     expect(guard.state()).toBe('live');
     expect(guard.painter()?.id).toBe(1);
     expect(canvas.listenerCount('webglcontextlost')).toBe(1);
@@ -130,13 +150,51 @@ describe('attach', () => {
     expect(painters).toHaveLength(1);
   });
 
-  it('si la pérdida llega mientras se reconstruye por primera vez, queda en falla y sin bucle', () => {
+  it('si la pérdida llega mientras se reconstruye por primera vez, queda en pérdida con la escucha viva y sin bucle', () => {
     const { guard, calls, canvas, onRestore, alive } = setup();
     onRestore(() => canvas.lose());
-    expect(guard.attach()).toBe(false);
-    expect(guard.state()).toBe('failed');
+    expect(guard.attach()).toBe(true);
+    expect(guard.state()).toBe('lost');
+    expect(guard.painter()).toBeNull();
     expect(calls).not.toContain('loop:start');
     expect(calls).not.toContain('poster:hide');
+    expect(calls).not.toContain('hook:live');
+    expect(alive()).toBe(0);
+    expect(canvas.listenerCount('webglcontextlost')).toBe(1);
+    expect(canvas.listenerCount('webglcontextrestored')).toBe(1);
+  });
+
+  it('esa pérdida de arranque se recupera con el aviso de restauración', () => {
+    const { guard, calls, canvas, onRestore, alive } = setup();
+    onRestore(() => canvas.lose());
+    guard.attach();
+    onRestore(() => {});
+    calls.length = 0;
+    canvas.restore();
+    expect(guard.state()).toBe('live');
+    expect(guard.painter()).not.toBeNull();
+    expect(alive()).toBe(1);
+    expect(calls).toEqual(['create:2', 'restore:2', 'poster:hide', 'loop:start', 'hook:live']);
+  });
+
+  it('un attach que lanza no deja escuchas ni painter, y el error sale', () => {
+    const { guard, canvas, alive, throwNextCreate } = setup();
+    throwNextCreate(new Error('sin WebGL2'));
+    expect(() => guard.attach()).toThrow('sin WebGL2');
+    expect(guard.state()).toBe('failed');
+    expect(guard.painter()).toBeNull();
+    expect(canvas.listenerCount()).toBe(0);
+    expect(alive()).toBe(0);
+  });
+
+  it('un restore que lanza durante el arranque tampoco deja escuchas ni painter', () => {
+    const { guard, canvas, alive, onRestore } = setup();
+    onRestore(() => {
+      throw new Error('falla al dibujar');
+    });
+    expect(() => guard.attach()).toThrow('falla al dibujar');
+    expect(guard.state()).toBe('failed');
+    expect(canvas.listenerCount()).toBe(0);
     expect(alive()).toBe(0);
   });
 });
@@ -148,7 +206,7 @@ describe('pérdida', () => {
     calls.length = 0;
     canvas.lose();
     expect(canvas.prevented).toBe(1);
-    expect(calls).toEqual(['loop:stop', 'poster:show', 'destroy:1']);
+    expect(calls).toEqual(['loop:stop', 'poster:show', 'destroy:1', 'hook:lost']);
     expect(guard.state()).toBe('lost');
     expect(guard.painter()).toBeNull();
   });
@@ -161,7 +219,7 @@ describe('pérdida', () => {
     canvas.lose();
     canvas.lose();
     expect(canvas.prevented).toBe(3);
-    expect(calls).toEqual(['loop:stop', 'poster:show', 'destroy:1']);
+    expect(calls).toEqual(['loop:stop', 'poster:show', 'destroy:1', 'hook:lost']);
     expect(guard.stats().losses).toBe(1);
   });
 
@@ -179,7 +237,7 @@ describe('restauración', () => {
     canvas.lose();
     calls.length = 0;
     canvas.restore();
-    expect(calls).toEqual(['create:2', 'restore:2', 'poster:hide', 'loop:start']);
+    expect(calls).toEqual(['create:2', 'restore:2', 'poster:hide', 'loop:start', 'hook:live']);
     expect(guard.state()).toBe('live');
     expect(guard.painter()?.id).toBe(2);
   });
@@ -249,11 +307,12 @@ describe('restauración', () => {
     failNextCreate();
     canvas.restore();
     expect(guard.state()).toBe('lost');
-    expect(calls).toEqual(['create:null']);
+    expect(calls).toEqual(['create:null', 'hook:error']);
     expect(guard.stats().failedRebuilds).toBe(1);
+    expect(guard.stats().lastError).toBe('no se pudo crear el painter');
     canvas.restore();
     expect(guard.state()).toBe('live');
-    expect(calls.slice(1)).toEqual(['create:2', 'restore:2', 'poster:hide', 'loop:start']);
+    expect(calls.slice(2)).toEqual(['create:2', 'restore:2', 'poster:hide', 'loop:start', 'hook:live']);
   });
 
   it('una pérdida que llega mientras se reconstruye suelta el painter nuevo y no arranca el bucle', () => {
@@ -275,20 +334,123 @@ describe('restauración', () => {
     expect(alive()).toBe(1);
   });
 
-  it('si reconstruir lanza un error, queda en pérdida con el painter soltado y el error sale', () => {
-    const { guard, canvas, onRestore, alive } = setup();
+  it('si reconstruir lanza un error, el guard lo maneja: queda en pérdida con el póster, el painter soltado y la causa anotada', () => {
+    const { guard, calls, canvas, onRestore, alive, errors } = setup();
     guard.attach();
     canvas.lose();
+    calls.length = 0;
     onRestore(() => {
       throw new Error('falla al dibujar');
     });
-    expect(() => canvas.restore()).toThrow('falla al dibujar');
+    expect(() => canvas.restore()).not.toThrow();
     expect(guard.state()).toBe('lost');
     expect(guard.painter()).toBeNull();
     expect(alive()).toBe(0);
+    expect(calls).not.toContain('poster:hide');
+    expect(calls).not.toContain('loop:start');
+    expect(guard.stats()).toMatchObject({ failedRebuilds: 1, lastError: 'falla al dibujar' });
+    expect(errors).toHaveLength(1);
+    expect(canvas.listenerCount('webglcontextrestored')).toBe(1);
     onRestore(() => {});
     canvas.restore();
     expect(guard.state()).toBe('live');
+    expect(alive()).toBe(1);
+  });
+
+  it('si crear el painter lanza al restaurar, pasa lo mismo y otra restauración reintenta', () => {
+    const { guard, calls, canvas, alive, errors, throwNextCreate } = setup();
+    guard.attach();
+    canvas.lose();
+    calls.length = 0;
+    throwNextCreate(new Error('contexto sin recursos'));
+    expect(() => canvas.restore()).not.toThrow();
+    expect(guard.state()).toBe('lost');
+    expect(calls).toEqual(['create:throw', 'hook:error']);
+    expect(guard.stats()).toMatchObject({ failedRebuilds: 1, lastError: 'contexto sin recursos' });
+    expect(errors).toEqual([new Error('contexto sin recursos')]);
+    expect(alive()).toBe(0);
+    canvas.restore();
+    expect(guard.state()).toBe('live');
+    expect(alive()).toBe(1);
+  });
+
+  it('un onError que falla no rompe la recuperación', () => {
+    const { guard, canvas, throwNextCreate } = setup({
+      overrides: {
+        onError: () => {
+          throw new Error('el registro falló');
+        },
+      },
+    });
+    guard.attach();
+    canvas.lose();
+    throwNextCreate(new Error('contexto sin recursos'));
+    expect(() => canvas.restore()).not.toThrow();
+    expect(guard.stats().lastError).toBe('contexto sin recursos');
+    canvas.restore();
+    expect(guard.state()).toBe('live');
+  });
+});
+
+describe('avisos de ciclo de vida', () => {
+  it('onLive llega con el bucle ya arrancado y onLost, con el póster ya mostrado', () => {
+    const { guard, calls, canvas } = setup();
+    guard.attach();
+    canvas.lose();
+    canvas.restore();
+    const hooks = calls.filter((call) => call.startsWith('hook:') || call.startsWith('loop:') || call.startsWith('poster:'));
+    expect(hooks).toEqual([
+      'poster:hide',
+      'loop:start',
+      'hook:live',
+      'loop:stop',
+      'poster:show',
+      'hook:lost',
+      'poster:hide',
+      'loop:start',
+      'hook:live',
+    ]);
+  });
+
+  it('desde onLive y onLost el estado del guard ya es el definitivo', () => {
+    const seen: string[] = [];
+    let guard: ReturnType<typeof setup>['guard'] | null = null;
+    const made = setup({
+      overrides: {
+        onLive: () => seen.push(`live:${guard?.state()}:${guard?.painter() ? 'painter' : 'sin painter'}`),
+        onLost: () => seen.push(`lost:${guard?.state()}:${guard?.painter() ? 'painter' : 'sin painter'}`),
+      },
+    });
+    guard = made.guard;
+    made.guard.attach();
+    made.canvas.lose();
+    made.canvas.restore();
+    expect(seen).toEqual(['live:live:painter', 'lost:lost:sin painter', 'live:live:painter']);
+  });
+
+  it('un aviso que lanza queda anotado y no rompe el guard', () => {
+    const { guard, canvas } = setup({
+      overrides: {
+        onLive: () => {
+          throw new Error('aviso roto');
+        },
+      },
+    });
+    expect(guard.attach()).toBe(true);
+    expect(guard.state()).toBe('live');
+    expect(guard.stats().lastError).toBe('aviso roto');
+    canvas.lose();
+    canvas.restore();
+    expect(guard.state()).toBe('live');
+  });
+
+  it('destroy no avisa de nada', () => {
+    const { guard, calls } = setup();
+    guard.attach();
+    calls.length = 0;
+    guard.destroy();
+    expect(calls).not.toContain('hook:lost');
+    expect(calls).not.toContain('hook:live');
   });
 });
 

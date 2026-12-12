@@ -38,8 +38,18 @@ function releaseCssSize(canvas: HTMLCanvasElement): void {
   canvas.style.removeProperty('height');
 }
 
-function linked(gl: WebGL2RenderingContext | WebGLRenderingContext, program: Program): boolean {
+function linked(gl: Gl, program: Program): boolean {
   return Boolean(program.program) && gl.getProgramParameter(program.program, gl.LINK_STATUS) === true;
+}
+
+type Gl = WebGL2RenderingContext | WebGLRenderingContext;
+
+function releaseShaders(gl: Gl, program: Program): void {
+  for (const shader of [program.vertexShader, program.fragmentShader]) {
+    if (!shader) continue;
+    if (program.program) gl.detachShader(program.program, shader);
+    gl.deleteShader(shader);
+  }
 }
 
 export function createPainter(canvas: HTMLCanvasElement): Painter | null {
@@ -62,7 +72,9 @@ export function createPainter(canvas: HTMLCanvasElement): Painter | null {
     depthWrite: false,
     cullFace: false,
   });
-  if (!linked(gl, program)) {
+  const ok = linked(gl, program);
+  releaseShaders(gl, program);
+  if (!ok) {
     program.remove();
     geometry.remove();
     return null;

@@ -189,18 +189,35 @@ describe('createPerf: ventanas', () => {
     expect(window?.p95Ms).toBe(40);
   });
 
-  it('la ventana larga no se cierra sola y reparte las medidas por tramos de 30 s', () => {
+  it('la ventana larga no se cierra sola y reparte las medidas por tramos de 20 s', () => {
     const perf = make();
     perf.start('long', 0);
-    let time = feed(perf, 0, 1500, 20);
-    time = feed(perf, time, 1000, 30);
+    let time = feed(perf, 0, 1000, 20);
+    time = feed(perf, time, 666, 30);
     expect(perf.live(time)?.name).toBe('long');
     const [window] = perf.report(time).windows;
     expect(window?.running).toBe(true);
     expect(window?.segments.length).toBe(2);
     expect(window?.segments[0]?.p95Ms).toBe(20);
     expect(window?.segments[1]?.p95Ms).toBe(30);
-    expect(window?.segments[1]?.startMs).toBe(30000);
+    expect(window?.segments[1]?.startMs).toBe(20000);
+  });
+
+  it('cada tramo trae su tiempo activo, para saber si fue continuo', () => {
+    const perf = make();
+    perf.start('long', 0);
+    feed(perf, 0, 1000, 20);
+    const [window] = perf.report(20000).windows;
+    expect(window?.segments[0]?.activeMs).toBeCloseTo(19980, 6);
+    expect(window?.segments[0]?.samples).toBe(999);
+  });
+
+  it('el tramo por omisión mide 20 s, la longitud con que se compara el criterio', () => {
+    const perf = make();
+    perf.start('long', 0);
+    feed(perf, 0, 1002, 20);
+    const [window] = perf.report(20040).windows;
+    expect(window?.segments.map((segment) => segment.startMs)).toEqual([0, 20000]);
   });
 
   it('stop cierra a mano y deja la ventana en el reporte', () => {
@@ -433,10 +450,99 @@ describe('formatPerfReport', () => {
     const end = feed(perf, 0, 3600, 20);
     const text = formatPerfReport(perf.report(end));
     expect(text).toContain('por tramos:');
-    expect(text).toContain('30.0 s: fps');
+    expect(text).toContain('20.0 s: activo 20.0 s · fps');
     const short = make();
     short.start('rest', 0);
     feed(short, 0, 100);
     expect(formatPerfReport(short.report(2000))).not.toContain('por tramos:');
+  });
+});
+
+describe('createPerf: tiempo activo, cuadros y cortes', () => {
+  it('el reporte trae el tiempo activo, los cuadros dibujados y los cortes de la ventana', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    let time = feed(perf, 0, 100, 16);
+    time += 3000;
+    time = feed(perf, time, 100, 16);
+    const [window] = perf.report(time).windows;
+    expect(window?.frames).toBe(200);
+    expect(window?.gaps).toBe(1);
+    expect(window?.activeMs).toBeCloseTo(198 * 16, 6);
+    expect(window?.samples).toBe(198);
+  });
+
+  it('el estado en vivo trae tiempo activo y cortes', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    feed(perf, 0, 10, 16);
+    perf.interrupt();
+    perf.frame(500);
+    const live = perf.live(600);
+    expect(live?.frames).toBe(11);
+    expect(live?.gaps).toBe(1);
+    expect(live?.activeMs).toBeCloseTo(9 * 16, 6);
+  });
+
+  it('un scroll continuo, sin interrupt entre cuadros, da muestras y ningún corte', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    feed(perf, 0, 1200, frameMs);
+    const [window] = perf.report(20000).windows;
+    expect(window?.samples).toBe(1199);
+    expect(window?.gaps).toBe(0);
+    expect(window?.fps).toBeCloseTo(60, 6);
+  });
+
+  it('los cuadros dentro de la vida de una gota autónoma se separan de los demás', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.ambientDrop(1000, 2800);
+    feed(perf, 1000, 100, 28);
+    perf.frame(10000);
+    perf.frame(10016);
+    const [window] = perf.report(11000).windows;
+    expect(window?.ambientDrops).toBe(1);
+    expect(window?.ambientFrames).toBe(100);
+    expect(window?.frames).toBe(102);
+  });
+
+  it('una ventana en reposo sin gotas ni cuadros lo dice con ceros', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.stop(20000);
+    const [window] = perf.report(20000).windows;
+    expect(window).toMatchObject({ frames: 0, activeMs: 0, gaps: 0, ambientDrops: 0, ambientFrames: 0 });
+  });
+
+  it('las gotas de antes de la ventana no cuentan como suyas, pero sí cubren sus primeros cuadros', () => {
+    const perf = make();
+    perf.ambientDrop(100, 2800);
+    perf.start('rest', 500);
+    perf.frame(600);
+    perf.frame(616);
+    const [window] = perf.report(700).windows;
+    expect(window?.ambientDrops).toBe(0);
+    expect(window?.ambientFrames).toBe(2);
+  });
+
+  it('el reporte escrito pone tiempo activo, cuadros dibujados y cortes junto al p95', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    const end = feed(perf, 0, 600);
+    perf.stop(end);
+    const text = formatPerfReport(perf.report(end));
+    expect(text).toMatch(/tiempo activo: 10\.0 s · cuadros dibujados: 600 · cortes: 0\n {2}fps: 60\.0 · p50: 16\.7 ms · p95: 16\.7 ms/);
+    expect(text).toContain('gotas autónomas: 0 · cuadros dentro de su vida: 0 · fuera de ella: 600');
+  });
+
+  it('el reporte de una ventana sin muestras dice que fps y p95 no tienen dato', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.frame(0);
+    perf.stop(20000);
+    const text = formatPerfReport(perf.report(20000));
+    expect(text).toContain('tiempo activo: 0.0 s · cuadros dibujados: 1 · cortes: 0');
+    expect(text).toContain('sin cuadros medidos: fps y p95 sin dato');
   });
 });

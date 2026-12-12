@@ -111,14 +111,16 @@ describe('mountPerfPanel', () => {
     const { root, perf, at } = setup();
     at(0);
     byText(root as FakeElement, 'Reposo 20 s').click();
-    expect(part(root, 'data-perf-status').textContent).toBe('Reposo: 0.0 s de 20.0 s · 0.0 fps · cuadros: 0 · lentos: 0');
+    expect(part(root, 'data-perf-status').textContent).toBe(
+      'Reposo: 0.0 s de 20.0 s · 0.0 fps · activo: 0.0 s · cuadros: 0 · cortes: 0 · lentos: 0',
+    );
     for (let index = 0; index <= 120; index += 1) {
       const time = (index * 1000) / 60;
       at(time);
       perf.frame(time);
     }
     expect(part(root, 'data-perf-status').textContent).toMatch(
-      /^Reposo: (1|2)\.\d s de 20\.0 s · 60\.0 fps · cuadros: \d+ · lentos: 0$/,
+      /^Reposo: (1|2)\.\d s de 20\.0 s · 60\.0 fps · activo: (1|2)\.\d s · cuadros: \d+ · cortes: 0 · lentos: 0$/,
     );
   });
 
@@ -132,6 +134,23 @@ describe('mountPerfPanel', () => {
     expect(root?.getAttribute('data-perf-state')).toBe('idle');
     expect(part(root, 'data-perf-output').textContent).toContain('Scroll · 20.3 s');
     expect(part(root, 'data-perf-output').textContent).toContain('sin cuadros medidos');
+    expect(part(root, 'data-perf-output').textContent).toContain('tiempo activo: 0.0 s · cuadros dibujados: 0 · cortes: 0');
+  });
+
+  it('el reporte junto al p95 trae tiempo activo, cuadros dibujados y cortes', () => {
+    const { root, perf, at } = setup();
+    at(0);
+    byText(root as FakeElement, 'Scroll 20 s').click();
+    for (let index = 0; index <= 120; index += 1) {
+      const time = (index * 1000) / 60;
+      at(time);
+      perf.frame(time);
+    }
+    at(5000);
+    byText(root as FakeElement, 'Detener').click();
+    const text = part(root, 'data-perf-output').textContent;
+    expect(text).toMatch(/tiempo activo: 2\.0 s · cuadros dibujados: 121 · cortes: 0/);
+    expect(text).toMatch(/fps: 60\.0 · p50: 16\.7 ms · p95: 16\.7 ms/);
   });
 
   it('Detener cierra la ventana y cancela el temporizador', () => {

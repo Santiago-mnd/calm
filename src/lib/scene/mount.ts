@@ -1,7 +1,7 @@
 import { composeActII, describeViewport, stillProgress } from '../paint/composition';
-import { ambientDelayMs, ambientDrop, createDrop, type DropEvent } from '../paint/drops';
+import { ambientDelayMs, ambientDrop, createDrop, dropLifeMs, type DropEvent } from '../paint/drops';
 import { limits } from '../paint/limits';
-import type { ActIIScene } from '../paint/types';
+import type { ActIIScene, Rect } from '../paint/types';
 import type { Perf } from '../perf';
 import {
   canSpawnAutonomousDrop,
@@ -15,7 +15,7 @@ import { createRunGate } from '../run-gate';
 import { createScrollTracker } from '../scroll';
 import { createContextGuard, type ContextTarget } from './gl/context';
 import { createPainter, type Painter } from './gl/painter';
-import { createInput } from './input';
+import { createInput, type DropRequest, type Input } from './input';
 import { createLoop } from './loop';
 import type { Quality } from './quality';
 import {
@@ -34,7 +34,7 @@ export const dropEventName = 'calm:drop';
 
 export interface Instruments {
   quality: Pick<Quality, 'frame' | 'interrupt'> | null;
-  perf: Pick<Perf, 'frame' | 'interrupt' | 'posterShown' | 'setInfo'> | null;
+  perf: Pick<Perf, 'frame' | 'interrupt' | 'ambientDrop' | 'posterShown' | 'setInfo'> | null;
   dpr: ((baseDpr: number) => number) | null;
 }
 
@@ -61,6 +61,21 @@ export interface Mounted {
 const neutralState: PrefsState = { reducedMotion: false, paused: false, soundOn: false };
 const viewOnly = { getState: () => neutralState, subscribe: () => () => undefined };
 
+function sameRects(first: readonly Rect[], second: readonly Rect[]): boolean {
+  return (
+    first.length === second.length &&
+    first.every((rect, index) => {
+      const other = second[index];
+      return other !== undefined && rect.x0 === other.x0 && rect.y0 === other.y0 && rect.x1 === other.x1 && rect.y1 === other.y1;
+    })
+  );
+}
+
+function userDrop(request: DropRequest, timeMs: number): DropEvent {
+  const base = createDrop(request.x, request.y, request.intensity, timeMs);
+  return request.y > 1 ? { ...base, y: request.y } : base;
+}
+
 function ignoresTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
@@ -80,7 +95,9 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
   let sceneCanvasHeight = 0;
   let sceneProgress = stillProgress;
   let sceneDpr = 0;
+  let sceneReserves: readonly Rect[] = [];
   let reservesDirty = false;
+  let input: Input | null = null;
   let stillPending = true;
   let revealPending = false;
   let destroyed = false;
@@ -105,6 +122,10 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
 
   function goIdle(): void {
     instruments.perf?.interrupt();
+    instruments.quality?.interrupt();
+  }
+
+  function endBurst(): void {
     instruments.quality?.interrupt();
   }
 
@@ -134,7 +155,13 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
       height !== sceneHeight ||
       canvasHeight !== sceneCanvasHeight ||
       dpr !== sceneDpr;
-    if (!resized && !reservesDirty && scene && progress === sceneProgress) return true;
+    let moved: Rect[] | null = null;
+    if (reservesDirty) {
+      reservesDirty = false;
+      const rects = reserves.map(rectOf);
+      if (!sameRects(rects, sceneReserves)) moved = rects;
+    }
+    if (!resized && moved === null && scene && progress === sceneProgress) return true;
     if (resized) {
       painter.resize(width, canvasHeight, dpr);
       preparedFor = painter;
@@ -144,13 +171,13 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
       sceneDpr = dpr;
     }
     sceneProgress = progress;
+    sceneReserves = moved ?? reserves.map(rectOf);
     scene = composeActII({
       seed: paintSeed,
       progress,
       viewport: describeViewport(width, height),
-      reserves: reserves.map(rectOf),
+      reserves: sceneReserves,
     });
-    reservesDirty = false;
     return true;
   }
 
@@ -191,7 +218,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     report(painter);
     if (isMotionFrozen(prefs.getState())) stillPending = hasFixedDrops(drops, timeMs);
     if (stillPending || (!isMotionFrozen(prefs.getState()) && drops.length > 0)) loop.invalidate();
-    else goIdle();
+    else endBurst();
   }
 
   const contextTarget: ContextTarget = {
@@ -204,10 +231,10 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     loop,
     createPainter: () => createPainter(canvas),
     destroyPainter: (painter) => painter.destroy(),
-    restore: (painter) => {
+    restore: () => {
       preparedFor = null;
+      reservesDirty = true;
       stillPending = true;
-      render(painter, performance.now());
     },
     showPoster: () => {
       revealPending = false;
@@ -218,14 +245,28 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
       revealPending = true;
     },
     countTextures: (painter) => painter.stats().liveTextures,
+    onLive: () => syncScene(),
+    onLost: () => syncScene(),
+    onError: (error) => console.warn('Calm: falló la reconstrucción del lienzo', error),
   });
 
-  if (!guard.attach()) {
+  function abandon(): null {
+    disarmInput();
+    disarmAmbient();
     scroll?.destroy();
     view.destroy();
     loop.destroy();
+    guard.destroy();
     return null;
   }
+
+  let attached = false;
+  try {
+    attached = guard.attach();
+  } catch (error) {
+    console.warn('Calm: no se pudo preparar el lienzo', error);
+  }
+  if (!attached) return abandon();
 
   function spawn(event: DropEvent, style: PaintDropStyle): void {
     drops = [...drops, { event, style, bornMs: event.timeMs }].slice(-limits.drops);
@@ -233,8 +274,12 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     requestStill();
   }
 
+  function sceneLive(): boolean {
+    return !destroyed && guard.state() === 'live';
+  }
+
   function ambientRuns(): boolean {
-    return !destroyed && view.isActive() && canSpawnAutonomousDrop(prefs.getState());
+    return sceneLive() && view.isActive() && canSpawnAutonomousDrop(prefs.getState());
   }
 
   function disarmAmbient(): void {
@@ -247,7 +292,11 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     ambientTimer = window.setTimeout(() => {
       ambientTimer = 0;
       if (!ambientRuns()) return;
-      if (scene) spawn(ambientDrop(scene, paintSeed, ambientIndex, performance.now()), 'expanding');
+      if (scene) {
+        const drop = ambientDrop(scene, paintSeed, ambientIndex, performance.now());
+        spawn(drop, 'expanding');
+        instruments.perf?.ambientDrop(drop.timeMs, dropLifeMs);
+      }
       ambientIndex += 1;
       armAmbient();
     }, ambientDelayMs(paintSeed, ambientIndex));
@@ -258,19 +307,42 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     else disarmAmbient();
   }
 
-  const input = createInput({
-    target: window,
-    bounds: () => stage.getBoundingClientRect(),
-    isActive: () => view.isActive(),
-    now: () => performance.now(),
-    ignores: ignoresTarget,
-    onDrop: (request) => {
-      const state = prefs.getState();
-      const style = dropStyle(state);
-      if (!canSpawnUserDrop(state) || style === 'none') return;
-      spawn(createDrop(request.x, request.y, request.intensity, performance.now()), style);
-    },
-  });
+  function armInput(): void {
+    if (input !== null || destroyed) return;
+    input = createInput({
+      target: window,
+      bounds: () => {
+        const box = stage.getBoundingClientRect();
+        return {
+          left: box.left,
+          top: box.top,
+          width: box.width,
+          height: box.height,
+          paintedHeight: canvas.getBoundingClientRect().bottom - box.top,
+        };
+      },
+      isActive: () => view.isActive(),
+      now: () => performance.now(),
+      ignores: ignoresTarget,
+      onDrop: (request) => {
+        const state = prefs.getState();
+        const style = dropStyle(state);
+        if (!canSpawnUserDrop(state) || style === 'none') return;
+        spawn(userDrop(request, performance.now()), style);
+      },
+    });
+  }
+
+  function disarmInput(): void {
+    input?.destroy();
+    input = null;
+  }
+
+  function syncScene(): void {
+    if (sceneLive()) armInput();
+    else disarmInput();
+    syncAmbient();
+  }
 
   const unsubscribePrefs = prefs.subscribe((state, previous) => {
     if (state.reducedMotion === previous.reducedMotion && state.paused === previous.paused) return;
@@ -305,12 +377,16 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
 
   const unsubscribeScroll = scroll ? scroll.subscribe(() => requestStill()) : null;
 
-  const onResize = (): void => requestStill();
-  const onPageShow = (): void => requestStill();
+  const onResize = (): void => {
+    reservesDirty = true;
+    requestStill();
+  };
+  const visual = window.visualViewport;
   window.addEventListener('resize', onResize);
-  window.addEventListener('pageshow', onPageShow);
+  window.addEventListener('pageshow', onResize);
+  visual?.addEventListener('resize', onResize);
 
-  syncAmbient();
+  syncScene();
   requestStill();
 
   return {
@@ -332,13 +408,14 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
       destroyed = true;
       disarmAmbient();
       window.removeEventListener('resize', onResize);
-      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('pageshow', onResize);
+      visual?.removeEventListener('resize', onResize);
       reserveObserver?.disconnect();
       unsubscribePrefs();
       unsubscribeView();
       unsubscribeScroll?.();
       scroll?.destroy();
-      input.destroy();
+      disarmInput();
       view.destroy();
       loop.destroy();
       guard.destroy();

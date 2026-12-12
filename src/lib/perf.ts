@@ -1,6 +1,7 @@
 export const slowFrameMs = 22;
 export const dropRunLength = 3;
 export const maxFrameGapMs = 1000;
+export const segmentLengthMs = 20_000;
 
 export type PerfWindowName = 'rest' | 'scroll' | 'touch' | 'long';
 
@@ -28,6 +29,7 @@ export interface FrameStats {
 
 export interface PerfSegment extends FrameStats {
   readonly startMs: number;
+  readonly activeMs: number;
 }
 
 export interface PerfWindowReport extends FrameStats {
@@ -42,6 +44,8 @@ export interface PerfWindowReport extends FrameStats {
   readonly drops: number;
   readonly droppedFrames: number;
   readonly gaps: number;
+  readonly ambientDrops: number;
+  readonly ambientFrames: number;
   readonly truncated: boolean;
   readonly quality: { readonly start: string | null; readonly end: string | null };
   readonly segments: readonly PerfSegment[];
@@ -60,6 +64,8 @@ export interface PerfLive {
   readonly elapsedMs: number;
   readonly durationMs: number | null;
   readonly frames: number;
+  readonly activeMs: number;
+  readonly gaps: number;
   readonly fps: number;
   readonly slowFrames: number;
 }
@@ -67,6 +73,7 @@ export interface PerfLive {
 export interface Perf {
   frame(timeMs: number): number | null;
   interrupt(): void;
+  ambientDrop(timeMs: number, lifeMs: number): void;
   posterShown(timeMs: number): void;
   setInfo(key: string, value: string | number): void;
   start(name: PerfWindowName, nowMs: number): void;
@@ -193,12 +200,14 @@ interface WindowState {
   activeMs: number;
   slowFrames: number;
   gaps: number;
+  ambientDrops: number;
+  ambientFrames: number;
   truncated: boolean;
 }
 
 export function createPerf(options: PerfOptions = {}): Perf {
   const notifyEveryMs = options.notifyEveryMs ?? 500;
-  const segmentMs = options.segmentMs ?? 30_000;
+  const segmentMs = options.segmentMs ?? segmentLengthMs;
   const maxSamples = options.maxSamples ?? 120_000;
   const agent = describeAgent(options.userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent));
   const dpr = options.dpr ?? (typeof devicePixelRatio === 'undefined' ? null : devicePixelRatio);
@@ -223,6 +232,7 @@ export function createPerf(options: PerfOptions = {}): Perf {
   let lastFrameMs: number | null = null;
   let active: WindowState | null = null;
   let lastNotifyMs = Number.NEGATIVE_INFINITY;
+  let ambientUntilMs = Number.NEGATIVE_INFINITY;
 
   function notify(): void {
     for (const listener of [...listeners]) listener();
@@ -248,7 +258,11 @@ export function createPerf(options: PerfOptions = {}): Perf {
     });
     const segments = [...buckets.entries()]
       .sort((a, b) => a[0] - b[0])
-      .map(([bucket, deltas]) => ({ startMs: bucket * segmentMs, ...summarize(deltas) }));
+      .map(([bucket, deltas]) => ({
+        startMs: bucket * segmentMs,
+        activeMs: deltas.reduce((sum, delta) => sum + delta, 0),
+        ...summarize(deltas),
+      }));
     return {
       ...stats,
       name: state.name,
@@ -262,6 +276,8 @@ export function createPerf(options: PerfOptions = {}): Perf {
       drops: drops.drops,
       droppedFrames: drops.droppedFrames,
       gaps: state.gaps,
+      ambientDrops: state.ambientDrops,
+      ambientFrames: state.ambientFrames,
       truncated: state.truncated,
       quality: { start: state.qualityStart, end: info.get('quality') ?? null },
       segments,
@@ -279,6 +295,7 @@ export function createPerf(options: PerfOptions = {}): Perf {
     const state = active;
     if (!state || timeMs < state.startedAtMs) return;
     state.frames += 1;
+    if (timeMs <= ambientUntilMs) state.ambientFrames += 1;
     if (delta === null) return;
     state.activeMs += delta;
     if (delta > slowFrameMs) state.slowFrames += 1;
@@ -318,6 +335,10 @@ export function createPerf(options: PerfOptions = {}): Perf {
       if (lastFrameMs !== null) markGap();
       lastFrameMs = null;
     },
+    ambientDrop(timeMs, lifeMs) {
+      ambientUntilMs = Math.max(ambientUntilMs, timeMs + lifeMs);
+      if (active && timeMs >= active.startedAtMs) active.ambientDrops += 1;
+    },
     posterShown(timeMs) {
       if (lastFrameMs !== null) markGap();
       lastFrameMs = null;
@@ -340,6 +361,8 @@ export function createPerf(options: PerfOptions = {}): Perf {
         activeMs: 0,
         slowFrames: 0,
         gaps: 0,
+        ambientDrops: 0,
+        ambientFrames: 0,
         truncated: false,
       };
       lastNotifyMs = nowMs;
@@ -357,6 +380,8 @@ export function createPerf(options: PerfOptions = {}): Perf {
         elapsedMs: Math.max(0, nowMs - active.startedAtMs),
         durationMs: spec.durationMs,
         frames: active.frames,
+        activeMs: active.activeMs,
+        gaps: active.gaps,
         fps: active.activeMs > 0 ? (active.deltas.length * 1000) / active.activeMs : 0,
         slowFrames: active.slowFrames,
       };
@@ -407,15 +432,19 @@ function seconds(ms: number): string {
 
 function formatWindow(window: PerfWindowReport): string[] {
   const lines = [`${window.label} · ${seconds(window.wallMs)}${window.running ? ' (en curso)' : ''}`];
+  lines.push(`  tiempo activo: ${seconds(window.activeMs)} · cuadros dibujados: ${window.frames} · cortes: ${window.gaps}`);
   if (window.samples === 0) {
-    lines.push(`  sin cuadros medidos (cuadros dibujados: ${window.frames})`);
+    lines.push('  sin cuadros medidos: fps y p95 sin dato');
   } else {
     lines.push(
-      `  cuadros: ${window.frames} · fps: ${fixed(window.fps)} · p50: ${fixed(window.p50Ms)} ms · p95: ${fixed(window.p95Ms)} ms · máx: ${fixed(window.maxMs)} ms`,
+      `  fps: ${fixed(window.fps)} · p50: ${fixed(window.p50Ms)} ms · p95: ${fixed(window.p95Ms)} ms · máx: ${fixed(window.maxMs)} ms`,
     );
   }
   lines.push(
-    `  caídas agrupadas (${dropRunLength} o más cuadros seguidos sobre ${slowFrameMs} ms): ${window.drops} (${window.droppedFrames} cuadros) · cuadros sobre ${slowFrameMs} ms: ${window.slowFrames} · cortes: ${window.gaps}`,
+    `  caídas agrupadas (${dropRunLength} o más cuadros seguidos sobre ${slowFrameMs} ms): ${window.drops} (${window.droppedFrames} cuadros) · cuadros sobre ${slowFrameMs} ms: ${window.slowFrames}`,
+  );
+  lines.push(
+    `  gotas autónomas: ${window.ambientDrops} · cuadros dentro de su vida: ${window.ambientFrames} · fuera de ella: ${window.frames - window.ambientFrames}`,
   );
   if (window.quality.start !== null || window.quality.end !== null) {
     lines.push(`  calidad: ${window.quality.start ?? 'sin dato'} → ${window.quality.end ?? 'sin dato'}`);
@@ -425,7 +454,7 @@ function formatWindow(window: PerfWindowReport): string[] {
     lines.push('  por tramos:');
     for (const segment of window.segments) {
       lines.push(
-        `    ${seconds(segment.startMs)}: fps ${fixed(segment.fps)} · p50 ${fixed(segment.p50Ms)} ms · p95 ${fixed(segment.p95Ms)} ms`,
+        `    ${seconds(segment.startMs)}: activo ${seconds(segment.activeMs)} · fps ${fixed(segment.fps)} · p50 ${fixed(segment.p50Ms)} ms · p95 ${fixed(segment.p95Ms)} ms`,
       );
     }
   }

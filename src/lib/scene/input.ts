@@ -6,9 +6,17 @@ export interface DropRequest {
 
 export type InputTarget = Pick<Window, 'addEventListener' | 'removeEventListener'>;
 
+export interface InputBounds {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly paintedHeight?: number;
+}
+
 export interface InputOptions {
   readonly target: InputTarget;
-  readonly bounds: () => { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+  readonly bounds: () => InputBounds;
   readonly isActive: () => boolean;
   readonly now: () => number;
   readonly ignores: (target: EventTarget | null) => boolean;
@@ -59,7 +67,12 @@ export function createInput(options: InputOptions): Input {
   function emit(clientX: number, clientY: number, intensity: number): void {
     const box = bounds();
     if (box.width <= 0 || box.height <= 0) return;
-    onDrop({ x: clamp01((clientX - box.left) / box.width), y: clamp01((clientY - box.top) / box.height), intensity });
+    const reach = Math.max(1, (box.paintedHeight ?? box.height) / box.height);
+    onDrop({
+      x: clamp01((clientX - box.left) / box.width),
+      y: Math.min(reach, Math.max(0, (clientY - box.top) / box.height)),
+      intensity,
+    });
   }
 
   function cursorMoved(event: PointerEvent): void {

@@ -27,6 +27,9 @@ export interface ContextGuardOptions<P> {
   readonly showPoster: () => void;
   readonly hidePoster: () => void;
   readonly countTextures: (painter: P) => number;
+  readonly onLive?: () => void;
+  readonly onLost?: () => void;
+  readonly onError?: (error: unknown) => void;
 }
 
 export interface ContextStats {
@@ -37,6 +40,7 @@ export interface ContextStats {
   readonly destroyErrors: number;
   readonly liveTextures: number;
   readonly retainedTextures: number;
+  readonly lastError: string | null;
 }
 
 export interface ContextGuard<P> {
@@ -59,6 +63,25 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
   let failedRebuilds = 0;
   let destroyErrors = 0;
   let retained = 0;
+  let lastError: string | null = null;
+
+  function remember(error: unknown): void {
+    lastError = error instanceof Error ? error.message : String(error);
+    try {
+      options.onError?.(error);
+    } catch {
+      return;
+    }
+  }
+
+  function notify(callback: (() => void) | undefined): void {
+    if (!callback) return;
+    try {
+      callback();
+    } catch (error) {
+      remember(error);
+    }
+  }
 
   function countOf(candidate: P): number {
     try {
@@ -115,6 +138,7 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
     }
     state = 'live';
     startLoop();
+    notify(options.onLive);
     return 'live';
   }
 
@@ -128,13 +152,25 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
     const old = painter;
     painter = null;
     if (old !== null) release(old);
+    notify(options.onLost);
   }
 
   function onRestored(): void {
     if (state !== 'lost') return;
-    const result = build();
-    if (result === 'live') restores += 1;
-    else if (result === 'failed') failedRebuilds += 1;
+    let result: BuildResult;
+    try {
+      result = build();
+    } catch (error) {
+      failedRebuilds += 1;
+      remember(error);
+      return;
+    }
+    if (result === 'live') {
+      restores += 1;
+    } else if (result === 'failed') {
+      failedRebuilds += 1;
+      remember(new Error('no se pudo crear el painter'));
+    }
   }
 
   function detach(): void {
@@ -146,7 +182,7 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
 
   return {
     attach() {
-      if (state !== 'idle' && state !== 'failed') return state === 'live';
+      if (state !== 'idle' && state !== 'failed') return true;
       target.addEventListener('webglcontextlost', onLost);
       target.addEventListener('webglcontextrestored', onRestored);
       listening = true;
@@ -158,7 +194,7 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
         state = 'failed';
         throw error;
       }
-      if (result === 'live') return true;
+      if (result !== 'failed') return true;
       detach();
       state = 'failed';
       return false;
@@ -181,6 +217,7 @@ export function createContextGuard<P>(options: ContextGuardOptions<P>): ContextG
         destroyErrors,
         liveTextures: painter === null ? 0 : countOf(painter),
         retainedTextures: retained,
+        lastError,
       };
     },
     destroy() {

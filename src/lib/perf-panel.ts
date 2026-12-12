@@ -175,7 +175,7 @@ export function mountPerfPanel(perf: Perf, options: PerfPanelOptions = {}): Perf
     const live = perf.live(time);
     if (live) {
       const span = live.durationMs === null ? seconds(live.elapsedMs) : `${seconds(live.elapsedMs)} de ${seconds(live.durationMs)}`;
-      status.textContent = `${live.label}: ${span} · ${live.fps.toFixed(1)} fps · cuadros: ${live.frames} · lentos: ${live.slowFrames}`;
+      status.textContent = `${live.label}: ${span} · ${live.fps.toFixed(1)} fps · activo: ${seconds(live.activeMs)} · cuadros: ${live.frames} · cortes: ${live.gaps} · lentos: ${live.slowFrames}`;
       root.setAttribute('data-perf-state', 'running');
       controls.hidden = true;
       output.hidden = true;
