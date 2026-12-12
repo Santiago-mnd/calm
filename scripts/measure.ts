@@ -128,7 +128,7 @@ async function measureScroll(browser: Browser, baseUrl: string): Promise<void> {
           cambios: scrollSteps,
           reposo2sTrasElScroll: delta(scrollRestStart, scrollRestEnd),
           texturasVivas: scrollRestEnd.liveTextures,
-          nota: 'cuadros = llamadas de dibujo; hay una por cuadro dibujado, y pedidosDeCuadro cuenta el rAF del seguidor del scroll y el del bucle',
+          nota: 'cuadros = llamadas de dibujo, una por cuadro dibujado; pedidosDeCuadro = llamadas de la página a requestAnimationFrame, que hoy solo salen del bucle de dibujo (el seguidor del scroll ya no pide cuadro propio) y, una vez, del aviso de escena viva; en cada cambio de scroll deben ser 1 y 1',
         },
       },
       null,

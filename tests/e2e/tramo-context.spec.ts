@@ -1,5 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
-import { canvasShown, counters, installCounters, openLive, pixelDiff, scrollAndSettle, untilQuiet } from './support';
+import {
+  canvasShown,
+  counters,
+  drops,
+  installCounters,
+  openLive,
+  pixelDiff,
+  scrollAndSettle,
+  untilQuiet,
+  watchDrops,
+} from './support';
 
 test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true, reducedMotion: 'reduce' });
 
@@ -57,4 +67,37 @@ test('perder el contexto a mitad del tramo se recupera en la pintura que marca e
   expect(draws).toBe(1);
   expect(await pixelDiff(await page.screenshot({ type: 'png' }), reference50)).toEqual({ changed: 0, max: 0 });
   await expect(scene(page)).toHaveAttribute('data-scene', 'live');
+});
+
+test('con el contexto perdido los toques no crean gotas y al volver la imagen es la misma, con la entrada rearmada', async ({ page }) => {
+  test.setTimeout(420_000);
+  await installCounters(page);
+  await openLive(page);
+  await canvasShown(page);
+  await watchDrops(page);
+  await untilQuiet(page);
+
+  await scrollAndSettle(page, 0.6);
+  const reference = await page.screenshot({ type: 'png' });
+
+  await loseContext(page);
+  await expect(scene(page)).toHaveAttribute('data-scene', 'pending');
+  const lost = await counters(page);
+  await page.touchscreen.tap(700, 320);
+  await page.touchscreen.tap(900, 520);
+  await page.waitForTimeout(800);
+  expect(await drops(page)).toEqual([]);
+  expect((await counters(page)).draws).toBe(lost.draws);
+
+  await restoreContext(page);
+  await expect(scene(page)).toHaveAttribute('data-scene', 'live', { timeout: 120_000 });
+  await canvasShown(page);
+  await untilQuiet(page);
+  expect(await drops(page)).toEqual([]);
+  expect(await pixelDiff(await page.screenshot({ type: 'png' }), reference)).toEqual({ changed: 0, max: 0 });
+
+  const quiet = await counters(page);
+  await page.touchscreen.tap(700, 320);
+  await expect.poll(async () => (await drops(page)).length).toBe(1);
+  await expect.poll(async () => (await counters(page)).draws, { timeout: 20_000 }).toBeGreaterThan(quiet.draws);
 });

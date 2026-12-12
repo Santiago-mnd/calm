@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { counters, installCounters, openLive } from './support';
+import { installResources, liveResources, resources } from './resources';
+import { counters, drops, installCounters, openFrozen, openLive, watchDrops } from './support';
 
 test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
 
@@ -32,9 +33,15 @@ async function framesWithDrop(page: Page): Promise<{ draws: number; frames: numb
 test('tres pérdidas de contexto seguidas dejan un solo ciclo vivo, sin texturas de más y la escena viva', async ({ page }) => {
   test.setTimeout(420_000);
   await installCounters(page);
+  await installResources(page);
   await openLive(page);
   await page.waitForTimeout(2500);
   const baseline = await counters(page);
+  const baselineResources = liveResources(await resources(page));
+  expect(baselineResources.shaders).toBe(0);
+  expect(baselineResources.programs).toBe(1);
+  expect(baselineResources.vertexArrays).toBeGreaterThanOrEqual(1);
+  expect(baselineResources.buffers).toBeGreaterThanOrEqual(1);
   const reference = await framesWithDrop(page);
   expect(reference.draws).toBeGreaterThan(0);
   expect(reference.draws).toBeLessThanOrEqual(reference.frames + 2);
@@ -52,6 +59,7 @@ test('tres pérdidas de contexto seguidas dejan un solo ciclo vivo, sin texturas
   }
 
   const afterThree = await counters(page);
+  expect(liveResources(await resources(page))).toEqual(baselineResources);
   expect(afterThree.liveTextures).toBe(baseline.liveTextures);
   expect(afterThree.textures).toBeLessThanOrEqual((baseline.textures + 1) * 4);
 
@@ -72,4 +80,54 @@ test('si el contexto no vuelve queda el póster con su descripción y el idioma 
   await expect(scene(page)).toHaveAttribute('data-scene', 'pending');
   await expect(page.getByRole('link', { name: 'English' })).toBeVisible();
   await expect(page.getByRole('img', { name: /Acuarela|acuarela|papel/ }).first()).toBeAttached();
+});
+
+async function untilLive(page: Page): Promise<void> {
+  const deadline = Date.now() + 100_000;
+  while ((await page.evaluate(() => document.documentElement.dataset.scene)) !== 'live') {
+    if (Date.now() > deadline) throw new Error('la escena no volvió a estar viva');
+    await page.clock.runFor(32);
+    await page.waitForTimeout(300);
+  }
+  await page.clock.runFor(32);
+}
+
+test('con el contexto perdido los toques y el temporizador no crean gotas ni sonido, y al volver se rearman', async ({ page }) => {
+  test.setTimeout(240_000);
+  await installCounters(page);
+  await openFrozen(page);
+  await watchDrops(page);
+  const sound = page.getByRole('button', { name: 'Sonido' });
+  await sound.click();
+  await expect(sound).toHaveAttribute('aria-pressed', 'true');
+  await expect(sound).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+  await page.clock.runFor(32);
+
+  await page.clock.fastForward(20_000);
+  await page.clock.runFor(32);
+  await expect.poll(async () => (await drops(page)).length).toBeGreaterThan(0);
+  const beforeLoss = (await drops(page)).length;
+  const soundsBefore = (await counters(page)).bufferSources;
+
+  await loseContext(page);
+  await expect(scene(page)).toHaveAttribute('data-scene', 'pending');
+  await page.touchscreen.tap(700, 320);
+  await page.touchscreen.tap(900, 420);
+  await page.clock.fastForward(60_000);
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(500);
+  expect((await drops(page)).length).toBe(beforeLoss);
+  expect((await counters(page)).bufferSources).toBe(soundsBefore);
+
+  await restoreContext(page);
+  await untilLive(page);
+  expect((await drops(page)).length).toBe(beforeLoss);
+
+  await page.touchscreen.tap(700, 320);
+  await expect.poll(async () => (await drops(page)).length).toBe(beforeLoss + 1);
+  await expect.poll(async () => (await counters(page)).bufferSources, { timeout: 15_000 }).toBeGreaterThan(soundsBefore);
+
+  const afterTap = (await drops(page)).length;
+  await page.clock.fastForward(30_000);
+  await expect.poll(async () => (await drops(page)).length).toBeGreaterThan(afterTap);
 });
