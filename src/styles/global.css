@@ -64,13 +64,13 @@
 }
 
 @utility fit-panel {
-  max-height: calc(100svh - 10.25rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100svh - 9.75rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
 
   @media (width >= 40rem) {
-    max-height: calc(100svh - 18.875rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100svh - 18.375rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 
   @media (width >= 40rem) and (height <= 30rem) {
-    max-height: calc(100svh - 15.875rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100svh - 15.375rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 }
