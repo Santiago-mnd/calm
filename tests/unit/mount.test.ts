@@ -500,6 +500,8 @@ describe('instrumentos', () => {
         return null;
       },
       interrupt: () => calls.push('perf:interrupt'),
+      input: (timeMs) => calls.push(`perf:input:${Math.round(timeMs)}`),
+      liveDrop: (_timeMs, lifeMs) => calls.push(`perf:live:${lifeMs}`),
       ambientDrop: () => calls.push('perf:ambient'),
       posterShown: () => calls.push('perf:poster'),
       setInfo: () => {},
@@ -545,6 +547,59 @@ describe('instrumentos', () => {
     calls.length = 0;
     vi.advanceTimersByTime(3_500);
     expect(calls.filter((call) => call === 'perf:ambient')).toHaveLength(1);
+  });
+
+  it('el scroll, la rueda y el movimiento del puntero se marcan como entrada para el medidor', () => {
+    const calls = instrumented();
+    rig.open({ withTramo: true });
+    rig.settle();
+    calls.length = 0;
+    for (const type of ['scroll', 'wheel', 'pointermove']) rig.win.dispatch(type, {});
+    expect(calls.filter((call) => call.startsWith('perf:input'))).toHaveLength(3);
+  });
+
+  it('con la pérdida del contexto deja de marcar la entrada y al restaurar vuelve a marcarla', () => {
+    const calls = instrumented();
+    rig.open({ withTramo: true });
+    rig.settle();
+    rig.canvas.lose();
+    calls.length = 0;
+    rig.win.dispatch('scroll', {});
+    expect(calls.filter((call) => call.startsWith('perf:input'))).toHaveLength(0);
+    rig.canvas.restore();
+    rig.settle();
+    rig.win.dispatch('scroll', {});
+    expect(calls.filter((call) => call.startsWith('perf:input'))).toHaveLength(1);
+  });
+
+  it('sin medidor, la entrada no hace nada', () => {
+    rig.open({ withTramo: true });
+    rig.settle();
+    expect(() => rig.win.dispatch('scroll', {})).not.toThrow();
+  });
+
+  it('al destruir quita las escuchas de entrada', () => {
+    const calls = instrumented();
+    const mounted = rig.open({ withTramo: true });
+    rig.settle();
+    mounted?.destroy();
+    rig.mounted = null;
+    calls.length = 0;
+    rig.win.dispatch('scroll', {});
+    rig.win.dispatch('pointermove', {});
+    expect(calls.filter((call) => call.startsWith('perf:input'))).toHaveLength(0);
+    expect(rig.win.listenerCount()).toBe(0);
+  });
+
+  it('cada gota, del usuario o autónoma, avisa al medidor cuánto vive para no tomar su animación por un hueco', () => {
+    const calls = instrumented();
+    rig.open();
+    rig.settle();
+    calls.length = 0;
+    rig.tap(200, 300);
+    expect(calls.filter((call) => call.startsWith('perf:live'))).toEqual(['perf:live:2800']);
+    vi.advanceTimersByTime(3_500);
+    expect(calls.filter((call) => call.startsWith('perf:live'))).toEqual(['perf:live:2800', 'perf:live:2800']);
   });
 
   it('una gota del usuario no se cuenta como autónoma', () => {

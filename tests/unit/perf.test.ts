@@ -5,6 +5,7 @@ import {
   firstContentfulPaintMs,
   formatPerfReport,
   groupDrops,
+  holeToleranceMs,
   percentile,
   summarize,
   type Perf,
@@ -544,5 +545,280 @@ describe('createPerf: tiempo activo, cuadros y cortes', () => {
     const text = formatPerfReport(perf.report(20000));
     expect(text).toContain('tiempo activo: 0.0 s · cuadros dibujados: 1 · cortes: 0');
     expect(text).toContain('sin cuadros medidos: fps y p95 sin dato');
+  });
+});
+
+function gesture(perf: Perf, from: number, frames: number, step = frameMs): number {
+  let time = from;
+  for (let index = 0; index < frames; index += 1) {
+    perf.input(time);
+    perf.frame(time);
+    time += step;
+  }
+  return time;
+}
+
+describe('createPerf: huecos de entrada', () => {
+  it('la tolerancia es de 300 ms', () => {
+    expect(holeToleranceMs).toBe(300);
+  });
+
+  it('una pausa de 500 ms entre gestos no suma tiempo activo, no entra al p95 y queda como hueco y como corte', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    const first = gesture(perf, 0, 30);
+    const second = gesture(perf, first - frameMs + 500, 30);
+    const [window] = perf.report(second).windows;
+    expect(window?.frames).toBe(60);
+    expect(window?.samples).toBe(58);
+    expect(window?.maxMs).toBeCloseTo(frameMs, 6);
+    expect(window?.p95Ms).toBeCloseTo(frameMs, 6);
+    expect(window?.activeMs).toBeCloseTo(58 * frameMs, 6);
+    expect(window?.holes).toBe(1);
+    expect(window?.holeMs).toBeCloseTo(500, 6);
+    expect(window?.gaps).toBe(1);
+    expect(window?.slowFrames).toBe(0);
+  });
+
+  it('un cuadro largo real durante la entrada sí entra al p95 y no es un hueco', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    const next = gesture(perf, 0, 80);
+    const late = next - frameMs + 60;
+    perf.input(late);
+    perf.frame(late);
+    const end = gesture(perf, late + frameMs, 19);
+    const [window] = perf.report(end).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.gaps).toBe(0);
+    expect(window?.maxMs).toBeCloseTo(60, 6);
+    expect(window?.slowFrames).toBe(1);
+    expect(window?.samples).toBe(99);
+  });
+
+  it('con diez cuadros de 60 ms entre cien, el p95 los ve', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    let time = 0;
+    for (let index = 0; index < 100; index += 1) {
+      perf.input(time);
+      perf.frame(time);
+      time += index % 10 === 9 ? 60 : frameMs;
+    }
+    const [window] = perf.report(time).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.p95Ms).toBe(60);
+  });
+
+  it('un tirón de 250 ms con la entrada viva se mide; con 350 ms ya es un hueco', () => {
+    const measured = make();
+    measured.start('scroll', 0);
+    let time = gesture(measured, 0, 20);
+    measured.input(time + 250 - frameMs);
+    measured.frame(time + 250 - frameMs);
+    expect(measured.report(time + 400).windows[0]?.holes).toBe(0);
+    expect(measured.report(time + 400).windows[0]?.maxMs).toBeCloseTo(250, 6);
+    const hole = make();
+    hole.start('scroll', 0);
+    time = gesture(hole, 0, 20);
+    hole.input(time + 350 - frameMs);
+    hole.frame(time + 350 - frameMs);
+    expect(hole.report(time + 500).windows[0]?.holes).toBe(1);
+    expect(hole.report(time + 500).windows[0]?.maxMs).toBeCloseTo(frameMs, 6);
+  });
+
+  it('300 ms exactos sin entrada todavía se miden', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    perf.input(0);
+    perf.frame(0);
+    perf.frame(300);
+    const [window] = perf.report(400).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.maxMs).toBe(300);
+  });
+
+  it('un cuadro suelto después de más de 300 ms sin entrada ni gota es un hueco', () => {
+    const perf = make();
+    perf.start('touch', 0);
+    perf.frame(0);
+    perf.frame(16);
+    expect(perf.frame(516)).toBeNull();
+    expect(perf.frame(532)).toBe(16);
+    const [window] = perf.report(600).windows;
+    expect(window?.holes).toBe(1);
+    expect(window?.holeMs).toBe(500);
+    expect(window?.activeMs).toBe(32);
+  });
+
+  it('una gota viva cubre sus cuadros aunque no haya entrada, y al morir el hueco vuelve a contar', () => {
+    const perf = make();
+    perf.start('touch', 0);
+    perf.input(0);
+    perf.liveDrop(0, 2800);
+    perf.frame(0);
+    perf.frame(frameMs);
+    perf.frame(frameMs + 500);
+    perf.frame(frameMs + 500 + frameMs);
+    expect(perf.report(1000).windows[0]?.holes).toBe(0);
+    expect(perf.report(1000).windows[0]?.maxMs).toBeCloseTo(500, 6);
+    perf.frame(5000);
+    perf.frame(5016);
+    const [window] = perf.report(5100).windows;
+    expect(window?.gaps).toBe(1);
+    expect(window?.holes).toBe(0);
+  });
+
+  it('una gota autónoma también cubre su vida', () => {
+    const perf = make();
+    perf.start('rest', 0);
+    perf.ambientDrop(0, 2800);
+    perf.frame(0);
+    perf.frame(500);
+    perf.frame(1000);
+    perf.frame(1500);
+    const [window] = perf.report(2000).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.samples).toBe(3);
+  });
+
+  it('un hueco corta las rachas: dos y dos cuadros lentos separados por una pausa no suman una caída', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    let time = 0;
+    perf.input(time);
+    perf.frame(time);
+    for (const step of [30, 30]) {
+      time += step;
+      perf.input(time);
+      perf.frame(time);
+    }
+    time += 600;
+    perf.input(time);
+    perf.frame(time);
+    for (const step of [30, 30]) {
+      time += step;
+      perf.input(time);
+      perf.frame(time);
+    }
+    const [window] = perf.report(time).windows;
+    expect(window?.holes).toBe(1);
+    expect(window?.slowFrames).toBe(4);
+    expect(window?.drops).toBe(0);
+  });
+
+  it('la entrada marcada antes de una pausa larga no cubre el cuadro que llega 500 ms después', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    perf.input(0);
+    perf.frame(0);
+    perf.input(16);
+    perf.frame(16);
+    perf.input(520);
+    expect(perf.frame(526)).toBeNull();
+    expect(perf.report(600).windows[0]?.holes).toBe(1);
+  });
+
+  it('un cuadro de recuperación sin entrada tras un tirón no se confunde con un hueco si la entrada sigue viva', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    let time = gesture(perf, 0, 10);
+    time += 40;
+    perf.input(time - 10);
+    perf.frame(time);
+    const [window] = perf.report(time).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.maxMs).toBeGreaterThanOrEqual(40);
+  });
+
+  it('un hueco que cae antes de que empiece la ventana no cuenta', () => {
+    const perf = make();
+    perf.frame(0);
+    perf.frame(16);
+    perf.start('scroll', 1000);
+    perf.frame(516);
+    perf.frame(532);
+    const [window] = perf.report(1100).windows;
+    expect(window?.holes).toBe(0);
+    expect(window?.gaps).toBe(0);
+  });
+
+  it('el estado en vivo cuenta los huecos', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    perf.frame(0);
+    perf.frame(16);
+    perf.frame(716);
+    expect(perf.live(716)?.holes).toBe(1);
+    expect(perf.live(716)?.gaps).toBe(1);
+  });
+});
+
+describe('createPerf: tramos y huecos por tramo', () => {
+  function longWindow(): Perf {
+    return make({ segmentMs: 1000 });
+  }
+
+  it('los huecos se anotan en el tramo donde terminan', () => {
+    const perf = longWindow();
+    perf.start('long', 0);
+    gesture(perf, 0, 55);
+    const end = gesture(perf, 1500, 20);
+    const [window] = perf.report(end).windows;
+    expect(window?.holes).toBe(1);
+    expect(window?.segments.map((segment) => segment.holes)).toEqual([0, 1]);
+    expect(window?.segments[1]?.holeMs).toBeGreaterThan(550);
+    expect(window?.segments[1]?.holeMs).toBeLessThan(650);
+  });
+
+  it('un tramo sin muestras en medio no desaparece del reporte', () => {
+    const perf = longWindow();
+    perf.start('long', 0);
+    gesture(perf, 0, 20);
+    gesture(perf, 3100, 20);
+    const [window] = perf.report(3500).windows;
+    expect(window?.segments.map((segment) => segment.startMs)).toEqual([0, 1000, 2000, 3000]);
+    expect(window?.segments.map((segment) => segment.samples > 0)).toEqual([true, false, false, true]);
+    expect(window?.segments[1]).toMatchObject({ samples: 0, activeMs: 0, fps: 0, p95Ms: 0 });
+  });
+
+  it('un tramo en curso al final, sin cuadros todavía, aparece como sin muestras', () => {
+    const perf = longWindow();
+    perf.start('long', 0);
+    gesture(perf, 0, 20);
+    const [window] = perf.report(3100).windows;
+    expect(window?.segments.map((segment) => segment.samples > 0)).toEqual([true, false, false]);
+  });
+
+  it('una cola menor a un segundo sin cuadros no se muestra como tramo propio', () => {
+    const perf = longWindow();
+    perf.start('long', 0);
+    gesture(perf, 0, 20);
+    const [window] = perf.report(1500).windows;
+    expect(window?.segments).toHaveLength(1);
+  });
+
+  it('una ventana fija de 20 s no inventa tramos aunque su último cuadro caiga unos milisegundos después', () => {
+    const perf = make();
+    perf.start('scroll', 0);
+    feed(perf, 0, 1300);
+    const [window] = perf.report(21000).windows;
+    expect(window?.running).toBe(false);
+    expect(window?.segments).toHaveLength(1);
+    expect(window?.segments[0]?.samples).toBeGreaterThan(1190);
+  });
+
+  it('el texto del reporte pone los huecos de la ventana y de cada tramo, y «sin muestras» donde no hubo cuadros', () => {
+    const perf = longWindow();
+    perf.start('long', 0);
+    gesture(perf, 0, 55);
+    gesture(perf, 1500, 20);
+    gesture(perf, 3100, 20);
+    const text = formatPerfReport(perf.report(3500));
+    expect(text).toMatch(/huecos \(más de 300 ms sin entrada ni gota viva, fuera del tiempo activo y del p95\): 1 · 0\.\d s/);
+    expect(text).toMatch(/ 0\.0 s: activo [\d.]+ s · fps [\d.]+ · p50 [\d.]+ ms · p95 [\d.]+ ms · huecos 0 \(0\.0 s\)/);
+    expect(text).toMatch(/ 1\.0 s: activo [\d.]+ s · fps [\d.]+ · p50 [\d.]+ ms · p95 [\d.]+ ms · huecos 1 \(0\.\d s\)/);
+    expect(text).toContain('2.0 s: sin muestras · huecos 0 (0.0 s)');
+    expect(text).toMatch(/ 3\.0 s: activo/);
   });
 });

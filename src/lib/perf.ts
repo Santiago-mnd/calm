@@ -1,6 +1,7 @@
 export const slowFrameMs = 22;
 export const dropRunLength = 3;
 export const maxFrameGapMs = 1000;
+export const holeToleranceMs = 300;
 export const segmentLengthMs = 20_000;
 
 export type PerfWindowName = 'rest' | 'scroll' | 'touch' | 'long';
@@ -30,6 +31,8 @@ export interface FrameStats {
 export interface PerfSegment extends FrameStats {
   readonly startMs: number;
   readonly activeMs: number;
+  readonly holes: number;
+  readonly holeMs: number;
 }
 
 export interface PerfWindowReport extends FrameStats {
@@ -44,6 +47,8 @@ export interface PerfWindowReport extends FrameStats {
   readonly drops: number;
   readonly droppedFrames: number;
   readonly gaps: number;
+  readonly holes: number;
+  readonly holeMs: number;
   readonly ambientDrops: number;
   readonly ambientFrames: number;
   readonly truncated: boolean;
@@ -66,6 +71,7 @@ export interface PerfLive {
   readonly frames: number;
   readonly activeMs: number;
   readonly gaps: number;
+  readonly holes: number;
   readonly fps: number;
   readonly slowFrames: number;
 }
@@ -73,6 +79,8 @@ export interface PerfLive {
 export interface Perf {
   frame(timeMs: number): number | null;
   interrupt(): void;
+  input(timeMs: number): void;
+  liveDrop(timeMs: number, lifeMs: number): void;
   ambientDrop(timeMs: number, lifeMs: number): void;
   posterShown(timeMs: number): void;
   setInfo(key: string, value: string | number): void;
@@ -196,10 +204,13 @@ interface WindowState {
   readonly deltas: number[];
   readonly stamps: number[];
   readonly breaks: number[];
+  readonly holeStamps: number[];
+  readonly holeLengths: number[];
   frames: number;
   activeMs: number;
   slowFrames: number;
   gaps: number;
+  holeMs: number;
   ambientDrops: number;
   ambientFrames: number;
   truncated: boolean;
@@ -233,6 +244,8 @@ export function createPerf(options: PerfOptions = {}): Perf {
   let active: WindowState | null = null;
   let lastNotifyMs = Number.NEGATIVE_INFINITY;
   let ambientUntilMs = Number.NEGATIVE_INFINITY;
+  let activeEndMs = Number.NEGATIVE_INFINITY;
+  let idleSinceFrameMs = 0;
 
   function notify(): void {
     for (const listener of [...listeners]) listener();
@@ -245,37 +258,66 @@ export function createPerf(options: PerfOptions = {}): Perf {
     }
   }
 
+  function markHole(state: WindowState, timeMs: number, lengthMs: number): void {
+    state.gaps += 1;
+    state.holeMs += lengthMs;
+    state.breaks.push(state.deltas.length);
+    state.holeStamps.push(timeMs - state.startedAtMs);
+    state.holeLengths.push(lengthMs);
+  }
+
+  function markActivity(timeMs: number, lifeMs: number): void {
+    const from = Math.max(activeEndMs, lastFrameMs ?? Number.NEGATIVE_INFINITY);
+    const idle = timeMs - from;
+    if (Number.isFinite(idle) && idle > idleSinceFrameMs) idleSinceFrameMs = idle;
+    activeEndMs = Math.max(activeEndMs, timeMs + lifeMs);
+  }
+
+  function buildSegments(state: WindowState, wallMs: number): PerfSegment[] {
+    const spec = perfWindowSpecs[state.name];
+    const lastStamp = Math.max(state.stamps.at(-1) ?? 0, state.holeStamps.at(-1) ?? 0);
+    const reached = Math.max(Math.floor(lastStamp / segmentMs), Math.floor(Math.max(0, wallMs - 1000) / segmentMs));
+    const last = spec.durationMs === null ? reached : Math.min(reached, Math.max(0, Math.ceil(spec.durationMs / segmentMs) - 1));
+    const groups = Array.from({ length: last + 1 }, () => ({ deltas: [] as number[], holes: 0, holeMs: 0 }));
+    const place = (stamp: number): (typeof groups)[number] | undefined =>
+      groups[Math.min(last, Math.floor(stamp / segmentMs))];
+    state.deltas.forEach((delta, index) => place(state.stamps[index] ?? 0)?.deltas.push(delta));
+    state.holeStamps.forEach((stamp, index) => {
+      const group = place(stamp);
+      if (!group) return;
+      group.holes += 1;
+      group.holeMs += state.holeLengths[index] ?? 0;
+    });
+    return groups.map((group, bucket) => ({
+      startMs: bucket * segmentMs,
+      activeMs: group.deltas.reduce((sum, delta) => sum + delta, 0),
+      holes: group.holes,
+      holeMs: group.holeMs,
+      ...summarize(group.deltas),
+    }));
+  }
+
   function buildReport(state: WindowState, endedAtMs: number, running: boolean): PerfWindowReport {
     const spec = perfWindowSpecs[state.name];
     const stats = summarize(state.deltas);
     const drops = groupDrops(state.deltas, state.breaks);
-    const buckets = new Map<number, number[]>();
-    state.deltas.forEach((delta, index) => {
-      const bucket = Math.floor((state.stamps[index] ?? 0) / segmentMs);
-      const group = buckets.get(bucket);
-      if (group) group.push(delta);
-      else buckets.set(bucket, [delta]);
-    });
-    const segments = [...buckets.entries()]
-      .sort((a, b) => a[0] - b[0])
-      .map(([bucket, deltas]) => ({
-        startMs: bucket * segmentMs,
-        activeMs: deltas.reduce((sum, delta) => sum + delta, 0),
-        ...summarize(deltas),
-      }));
+    const wallMs = Math.max(0, endedAtMs - state.startedAtMs);
+    const segments = buildSegments(state, wallMs);
     return {
       ...stats,
       name: state.name,
       label: spec.label,
       running,
       startedAtMs: state.startedAtMs,
-      wallMs: Math.max(0, endedAtMs - state.startedAtMs),
+      wallMs,
       frames: state.frames,
       activeMs: state.activeMs,
       slowFrames: drops.slowFrames,
       drops: drops.drops,
       droppedFrames: drops.droppedFrames,
       gaps: state.gaps,
+      holes: state.holeStamps.length,
+      holeMs: state.holeMs,
       ambientDrops: state.ambientDrops,
       ambientFrames: state.ambientFrames,
       truncated: state.truncated,
@@ -312,9 +354,13 @@ export function createPerf(options: PerfOptions = {}): Perf {
       let measured: number | null = null;
       if (lastFrameMs !== null) {
         const delta = timeMs - lastFrameMs;
+        const idle = Math.max(idleSinceFrameMs, timeMs - Math.max(activeEndMs, lastFrameMs));
         if (delta > maxFrameGapMs) markGap();
-        else if (delta > 0) measured = delta;
+        else if (delta > 0 && idle > holeToleranceMs) {
+          if (active && timeMs >= active.startedAtMs) markHole(active, timeMs, delta);
+        } else if (delta > 0) measured = delta;
       }
+      idleSinceFrameMs = 0;
       lastFrameMs = timeMs;
       if (awaitingLiveFrom !== null) {
         posterToLive.push(Math.max(0, timeMs - awaitingLiveFrom));
@@ -335,7 +381,14 @@ export function createPerf(options: PerfOptions = {}): Perf {
       if (lastFrameMs !== null) markGap();
       lastFrameMs = null;
     },
+    input(timeMs) {
+      markActivity(timeMs, 0);
+    },
+    liveDrop(timeMs, lifeMs) {
+      markActivity(timeMs, lifeMs);
+    },
     ambientDrop(timeMs, lifeMs) {
+      markActivity(timeMs, lifeMs);
       ambientUntilMs = Math.max(ambientUntilMs, timeMs + lifeMs);
       if (active && timeMs >= active.startedAtMs) active.ambientDrops += 1;
     },
@@ -357,10 +410,13 @@ export function createPerf(options: PerfOptions = {}): Perf {
         deltas: [],
         stamps: [],
         breaks: [],
+        holeStamps: [],
+        holeLengths: [],
         frames: 0,
         activeMs: 0,
         slowFrames: 0,
         gaps: 0,
+        holeMs: 0,
         ambientDrops: 0,
         ambientFrames: 0,
         truncated: false,
@@ -382,6 +438,7 @@ export function createPerf(options: PerfOptions = {}): Perf {
         frames: active.frames,
         activeMs: active.activeMs,
         gaps: active.gaps,
+        holes: active.holeStamps.length,
         fps: active.activeMs > 0 ? (active.deltas.length * 1000) / active.activeMs : 0,
         slowFrames: active.slowFrames,
       };
@@ -441,6 +498,9 @@ function formatWindow(window: PerfWindowReport): string[] {
     );
   }
   lines.push(
+    `  huecos (más de ${holeToleranceMs} ms sin entrada ni gota viva, fuera del tiempo activo y del p95): ${window.holes} · ${seconds(window.holeMs)}`,
+  );
+  lines.push(
     `  caídas agrupadas (${dropRunLength} o más cuadros seguidos sobre ${slowFrameMs} ms): ${window.drops} (${window.droppedFrames} cuadros) · cuadros sobre ${slowFrameMs} ms: ${window.slowFrames}`,
   );
   lines.push(
@@ -453,8 +513,11 @@ function formatWindow(window: PerfWindowReport): string[] {
   if (window.segments.length > 1) {
     lines.push('  por tramos:');
     for (const segment of window.segments) {
+      const holes = `huecos ${segment.holes} (${seconds(segment.holeMs)})`;
       lines.push(
-        `    ${seconds(segment.startMs)}: activo ${seconds(segment.activeMs)} · fps ${fixed(segment.fps)} · p50 ${fixed(segment.p50Ms)} ms · p95 ${fixed(segment.p95Ms)} ms`,
+        segment.samples === 0
+          ? `    ${seconds(segment.startMs)}: sin muestras · ${holes}`
+          : `    ${seconds(segment.startMs)}: activo ${seconds(segment.activeMs)} · fps ${fixed(segment.fps)} · p50 ${fixed(segment.p50Ms)} ms · p95 ${fixed(segment.p95Ms)} ms · ${holes}`,
       );
     }
   }

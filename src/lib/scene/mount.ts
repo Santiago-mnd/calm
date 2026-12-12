@@ -20,6 +20,7 @@ import { createLoop } from './loop';
 import type { Quality } from './quality';
 import {
   hasFixedDrops,
+  lifeOf,
   livePaintDrops,
   packPaintDrops,
   shiftDrops,
@@ -32,9 +33,11 @@ import { cappedDpr, rectOf } from './viewport';
 export const paintSeed = 20261211;
 export const dropEventName = 'calm:drop';
 
+const inputMarkEvents = ['scroll', 'wheel', 'pointermove'] as const;
+
 export interface Instruments {
   quality: Pick<Quality, 'frame' | 'interrupt'> | null;
-  perf: Pick<Perf, 'frame' | 'interrupt' | 'ambientDrop' | 'posterShown' | 'setInfo'> | null;
+  perf: Pick<Perf, 'frame' | 'interrupt' | 'input' | 'liveDrop' | 'ambientDrop' | 'posterShown' | 'setInfo'> | null;
   dpr: ((baseDpr: number) => number) | null;
 }
 
@@ -270,6 +273,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
 
   function spawn(event: DropEvent, style: PaintDropStyle): void {
     drops = [...drops, { event, style, bornMs: event.timeMs }].slice(-limits.drops);
+    instruments.perf?.liveDrop(event.timeMs, lifeOf({ event, style, bornMs: event.timeMs }));
     stage.dispatchEvent(new CustomEvent<DropEvent>(dropEventName, { detail: event }));
     requestStill();
   }
@@ -307,8 +311,13 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     else disarmAmbient();
   }
 
+  function markInput(): void {
+    instruments.perf?.input(performance.now());
+  }
+
   function armInput(): void {
     if (input !== null || destroyed) return;
+    for (const type of inputMarkEvents) window.addEventListener(type, markInput, { passive: true });
     input = createInput({
       target: window,
       bounds: () => {
@@ -334,8 +343,10 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
   }
 
   function disarmInput(): void {
-    input?.destroy();
+    if (input === null) return;
+    input.destroy();
     input = null;
+    for (const type of inputMarkEvents) window.removeEventListener(type, markInput);
   }
 
   function syncScene(): void {
