@@ -58,6 +58,16 @@ export interface Engine {
 
 type Listener = (state: AudioState) => void;
 
+interface ResumeFlight {
+  readonly target: AudioContext;
+  readonly operation: Promise<void>;
+  readonly gesture: boolean;
+}
+
+function ignore(): void {
+  return;
+}
+
 function defaultCreateContext(): AudioContext {
   return takePrimedContext() ?? createContext();
 }
@@ -86,7 +96,7 @@ export function createEngine(options: EngineOptions): Engine {
   let announced = false;
   let destroyed = false;
   let preparing: Promise<void> | null = null;
-  let resuming: Promise<void> | null = null;
+  let resuming: ResumeFlight | null = null;
   let suspending: Promise<void> | null = null;
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
   let loadTimer: ReturnType<typeof setTimeout> | null = null;
@@ -144,11 +154,23 @@ export function createEngine(options: EngineOptions): Engine {
     operation.then(finish, finish);
   }
 
-  function startResume(target: AudioContext): Promise<void> {
-    const operation = resumeContext(target);
-    resuming = operation;
+  function resumeAfterSuspend(target: AudioContext): Promise<void> {
+    if (destroyed || context !== target || !wantsRunning()) return Promise.resolve();
+    if (target.state === 'running' || target.state === 'closed') return Promise.resolve();
+    return resumeContext(target);
+  }
+
+  function startResume(target: AudioContext, gesture: boolean): Promise<void> {
+    const flight = resuming;
+    if (flight && flight.target === target && (!gesture || flight.gesture || suspending)) return flight.operation;
+    const waiting = suspending;
+    const operation = waiting
+      ? waiting.then(ignore, ignore).then(() => resumeAfterSuspend(target))
+      : resumeContext(target);
+    const started: ResumeFlight = { target, operation, gesture: gesture && !waiting };
+    resuming = started;
     const finish = (): void => {
-      if (resuming !== operation || destroyed) return;
+      if (resuming !== started || destroyed) return;
       resuming = null;
       update();
       ensureSuspend();
@@ -162,7 +184,7 @@ export function createEngine(options: EngineOptions): Engine {
     if (!target || destroyed || !wantsRunning() || resuming || suspending) return;
     if (target.state === 'running' || target.state === 'closed') return;
     clearSuspendTimer();
-    startResume(target);
+    startResume(target, false);
   }
 
   function derive(): AudioState {
@@ -259,7 +281,7 @@ export function createEngine(options: EngineOptions): Engine {
     starting = true;
     retried = false;
     unlock(current);
-    const resumed = startResume(current);
+    const resumed = startResume(current, true);
     if (!preparing) {
       preparing = options.prepare(current).catch((error: unknown) => {
         preparing = null;
@@ -299,7 +321,7 @@ export function createEngine(options: EngineOptions): Engine {
 
   function retry(): void {
     retried = true;
-    if (context) startResume(context);
+    if (context) startResume(context, true);
   }
 
   function onStateChange(): void {

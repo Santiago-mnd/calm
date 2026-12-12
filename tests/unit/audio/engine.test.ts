@@ -579,7 +579,7 @@ describe('reanudación única', () => {
     engine.toggle();
     engine.toggle();
     engine.toggle();
-    expect(fake.resumeCalls).toBe(2);
+    expect(fake.resumeCalls).toBe(1);
     fake.releaseResumes();
     release();
     await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
@@ -587,6 +587,105 @@ describe('reanudación única', () => {
     expect(ready()).toBe(1);
     expect(fake.suspendCalls).toBe(0);
     expect(fake.state).toBe('running');
+  });
+
+  it('encender de nuevo con la primera reanudación pendiente reutiliza esa misma y termina sonando', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, release, ready } = harness({}, true);
+    fake.resumeMode = 'hold';
+    engine.toggle();
+    engine.toggle();
+    engine.toggle();
+    engine.toggle();
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(1);
+    expect(engine.state).toBe('loading');
+    await vi.advanceTimersByTimeAsync(engineTuning.loadTimeoutMs - 2000);
+    expect(fake.resumeCalls).toBe(1);
+    expect(fake.suspendCalls).toBe(0);
+    expect(engine.state).toBe('loading');
+    fake.releaseResumes();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.state).toBe('running');
+    expect(engine.state).toBe('on');
+    expect(ready()).toBe(1);
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.resumeCalls).toBe(1);
+    expect(fake.suspendCalls).toBe(0);
+    expect(engine.state).toBe('on');
+  });
+
+  it('encender mientras corre un suspend() espera a que termine y reanuda una sola vez', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, ready } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+    fake.suspendMode = 'hold';
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.resumeCalls).toBe(1);
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(1);
+    expect(engine.state).toBe('loading');
+    fake.releaseSuspends();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.resumeCalls).toBe(2);
+    expect(fake.state).toBe('running');
+    expect(engine.state).toBe('on');
+    expect(ready()).toBe(1);
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.resumeCalls).toBe(2);
+    expect(engine.state).toBe('on');
+  });
+
+  it('el reintento manual durante un suspend() del bloqueo espera a que termine y reanuda una sola vez', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.suspendMode = 'hold';
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    visibility.set(false);
+    expect(engine.state).toBe('interrupted');
+    expect(fake.resumeCalls).toBe(1);
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(1);
+    expect(engine.state).toBe('interrupted');
+    fake.releaseSuspends();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.resumeCalls).toBe(2);
+    expect(fake.state).toBe('running');
+    expect(engine.state).toBe('on');
+    expect(fake.gains[0]?.gain.last('setTargetAtTime')?.[1]).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.resumeCalls).toBe(2);
+  });
+
+  it('apagar mientras espera al suspend() no reanuda cuando este termina', async () => {
+    vi.useFakeTimers();
+    const { engine, fake } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.suspendMode = 'hold';
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    engine.toggle();
+    engine.toggle();
+    fake.releaseSuspends();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.resumeCalls).toBe(1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.state).toBe('suspended');
+    expect(engine.state).toBe('off');
   });
 
   it('el cambio de estado del sistema y la visibilidad comparten una sola reanudación', async () => {

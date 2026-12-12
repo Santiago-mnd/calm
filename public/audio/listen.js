@@ -827,6 +827,7 @@ const engineTuning = {
 	suspendDelayMs: 350,
 	loadTimeoutMs: 1e4
 };
+function ignore() {}
 function defaultCreateContext() {
 	return takePrimedContext() ?? createContext();
 }
@@ -901,11 +902,24 @@ function createEngine(options) {
 		};
 		operation.then(finish, finish);
 	}
-	function startResume(target) {
-		const operation = resumeContext(target);
-		resuming = operation;
+	function resumeAfterSuspend(target) {
+		if (destroyed || context !== target || !wantsRunning()) return Promise.resolve();
+		if (target.state === "running" || target.state === "closed") return Promise.resolve();
+		return resumeContext(target);
+	}
+	function startResume(target, gesture) {
+		const flight = resuming;
+		if (flight && flight.target === target && (!gesture || flight.gesture || suspending)) return flight.operation;
+		const waiting = suspending;
+		const operation = waiting ? waiting.then(ignore, ignore).then(() => resumeAfterSuspend(target)) : resumeContext(target);
+		const started = {
+			target,
+			operation,
+			gesture: gesture && !waiting
+		};
+		resuming = started;
 		const finish = () => {
-			if (resuming !== operation || destroyed) return;
+			if (resuming !== started || destroyed) return;
 			resuming = null;
 			update();
 			ensureSuspend();
@@ -918,7 +932,7 @@ function createEngine(options) {
 		if (!target || destroyed || !wantsRunning() || resuming || suspending) return;
 		if (target.state === "running" || target.state === "closed") return;
 		clearSuspendTimer();
-		startResume(target);
+		startResume(target, false);
 	}
 	function derive() {
 		if (!wanted) return "off";
@@ -1010,7 +1024,7 @@ function createEngine(options) {
 		starting = true;
 		retried = false;
 		unlock(current);
-		const resumed = startResume(current);
+		const resumed = startResume(current, true);
 		if (!preparing) preparing = options.prepare(current).catch((error) => {
 			preparing = null;
 			throw error;
@@ -1043,7 +1057,7 @@ function createEngine(options) {
 	}
 	function retry() {
 		retried = true;
-		if (context) startResume(context);
+		if (context) startResume(context, true);
 	}
 	function onStateChange() {
 		update();
