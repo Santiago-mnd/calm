@@ -1,0 +1,75 @@
+---
+import type { AmbientCopy } from '../i18n';
+
+interface Props {
+  readonly copy: AmbientCopy;
+}
+
+const { copy } = Astro.props;
+
+const options = [
+  { kind: 'procedural', ...copy.procedural, checked: true },
+  { kind: 'recording', ...copy.recording, checked: false },
+] as const;
+
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink';
+---
+
+<div
+  data-ambient
+  data-downloading={copy.downloading}
+  data-failed={copy.failed}
+  data-announce-first-open={copy.announceFirstOpen}
+  data-announce-downloading={copy.announceDownloading}
+  data-announce-playing-procedural={copy.announcePlayingProcedural}
+  data-announce-playing-recording={copy.announcePlayingRecording}
+  data-announce-failed={copy.announceFailed}
+  hidden
+  class="mt-2 opacity-0 transition-opacity duration-200 ease-calm motion-reduce:transition-none data-shown:opacity-100"
+>
+  <button
+    type="button"
+    data-ambient-toggle
+    aria-expanded="false"
+    aria-controls="ambient-panel"
+    class={`relative flex min-h-target min-w-target items-center text-control text-ink ${focusRing}`}>{copy.button}</button
+  >
+  <fieldset
+    id="ambient-panel"
+    data-ambient-panel
+    hidden
+    class="-m-1 flex min-w-0 fit-panel flex-col overflow-y-auto overscroll-contain border-0 p-1 opacity-0 transition-opacity duration-200 ease-calm motion-reduce:transition-none data-shown:opacity-100 short:flex-row short:gap-5"
+  >
+    <legend class="sr-only">{copy.legend}</legend>
+    {
+      options.map((option) => (
+        <label
+          data-ambient-option={option.kind}
+          class="group flex min-h-target max-w-copy shrink-0 short:shrink cursor-pointer flex-col justify-center border-l border-transparent pl-3 has-checked:border-ink has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink"
+        >
+          <input
+            type="radio"
+            name="ambient"
+            value={option.kind}
+            checked={option.checked}
+            aria-labelledby={`ambient-${option.kind}-name`}
+            aria-describedby={`ambient-${option.kind}-description`}
+            class="sr-only"
+          />
+          <span class="flex flex-wrap items-baseline gap-x-2 text-control">
+            <span
+              id={`ambient-${option.kind}-name`}
+              class="text-ink-soft group-hover:text-ink group-has-checked:text-ink"
+            >
+              {option.label}
+            </span>
+            <span data-ambient-status class="text-note text-ink-soft" />
+          </span>
+          <span id={`ambient-${option.kind}-description`} class="text-balance text-note text-ink-soft">
+            {option.description}
+          </span>
+        </label>
+      ))
+    }
+  </fieldset>
+</div>

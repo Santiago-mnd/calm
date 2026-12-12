@@ -64,7 +64,7 @@ Si el despliegue de la fase 8 usa una acción de GitHub, su token irá en `.env`
 - **Configuración y variables:** no hay.
 - **DNS:** sin registros todavía (`dig calm.santiagos.mx`, 11-dic-2026).
 
-Prueba de humo: `scripts/smoke.ts` (por escribir) · `/` y `/en/` responden 200 con el texto del acto II, cargan los pósteres y los assets de cada idioma, y el 404 localizado responde como se espera · después de cada despliegue.
+Prueba de humo: `scripts/smoke.ts` (escrita el 12-dic-2026; se corre con `node scripts/smoke.ts <url>`; falta correrla contra un despliegue real, en la fase 8) · `/` y `/en/` responden 200 con el texto del acto II, cargan los pósteres y los assets de cada idioma, y el 404 localizado responde como se espera · después de cada despliegue.
 
 ## Cómo se apaga
 

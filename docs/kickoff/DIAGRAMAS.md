@@ -43,7 +43,7 @@ flowchart TD
   NF["Página no encontrada, en los dos idiomas"]
 ```
 
-- **Controles fijos**, encima del recorrido: sonido, pausa del movimiento y selector de idioma. Son los únicos elementos que se pueden activar.
+- **Controles fijos**, encima del recorrido: sonido, pausa del movimiento y selector de idioma, más el selector de ambiente («Generado» o «Grabado») que aparece bajo el nombre mientras el sonido está encendido. Son los únicos elementos que se pueden activar.
 - **Colofón** al final del cierre: créditos de sonido, tipografías y herramientas, además de la firma. **Propuesta:** aunque CC0 no obliga a dar crédito, darlo cuesta una línea.
 - **Página no encontrada:** es la única pantalla fuera del recorrido. **Consecuencia** de la regla de la casa en `style-refs/guides/interface-states.md` §2.
 
@@ -111,7 +111,7 @@ stateDiagram-v2
 | La gota y su anillo (II) | El cursor | Un toque | La escena lo hace sola | Va en la descripción; con sonido, la gota se oye | Equivalente estático: el anillo aparece sin expandirse |
 | El claro en la niebla (III) | El cursor | Un toque | La escena lo hace sola | Va en la descripción; con sonido, el claro se oye | Equivalente estático: el claro aparece y desaparece con un fundido |
 | Sonido | Botón | Botón | Botón con foco visible | Botón con nombre y estado | Igual |
-| Pausar el movimiento | Botón | Botón | Botón con foco visible | Botón con nombre y estado | Arranca en pausa |
+| Pausar el movimiento | Botón | Botón | Botón con foco visible | Botón con nombre y estado | No arranca en pausa: el movimiento ya está congelado, el botón queda sin presionar y un toque deja un anillo fijo que suena |
 | Idioma | Enlace | Enlace | Enlace con foco visible | Enlace con el idioma de destino | Igual |
 
 - **Control de pausa del movimiento (aprobado).** WCAG 2.2.2 (nivel A) pide poder pausar lo que se mueve solo más de cinco segundos junto a otro contenido, y `prefers-reduced-motion` no sustituye ese control (`style-refs/guides/fundamentos.md` §3 y `motion-and-interaction.md`). El owner pide que se sienta parte de la dirección artística sin competir con la experiencia. Además, la pausa no impide recorrer los actos ni controlar el sonido: detiene el movimiento de la escena y nada más.

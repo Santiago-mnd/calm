@@ -1,0 +1,13 @@
+---
+import { copyFor } from '../../i18n';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { actIIPosters } from '../../lib/posters';
+import Journey from '../../templates/Journey.astro';
+
+const copy = copyFor('en');
+const image = { ...actIIPosters.social, alt: copy.actII.posterAlt };
+---
+
+<BaseLayout copy={copy} title={copy.meta.title} description={copy.meta.description} path="/en/" image={image}>
+  <Journey copy={copy} />
+</BaseLayout>

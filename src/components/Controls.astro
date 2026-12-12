@@ -1,0 +1,46 @@
+---
+interface Props {
+  readonly label: string;
+  readonly sound: string;
+  readonly pause: string;
+  readonly languageVisible: string;
+  readonly languageName: string;
+  readonly languageLang: string;
+  readonly languageHref: string;
+}
+
+const { label, sound, pause, languageVisible, languageName, languageLang, languageHref } = Astro.props;
+
+const item = [
+  'min-h-target min-w-target items-center text-control text-ink',
+  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink',
+  'max-sm:scene-active:flex-1 max-sm:scene-active:justify-center max-sm:border-ink-soft',
+  'sm:w-rule sm:border-b sm:border-ink-soft sm:py-1 sm:last:border-b-0',
+].join(' ');
+
+const link = `flex max-sm:scene-active:border-l ${item}`;
+
+const toggle = [
+  item,
+  'hidden scene-active:flex',
+  'underline decoration-transparent decoration-1 underline-offset-4',
+  'transition-[text-decoration-color] duration-200 ease-calm motion-reduce:transition-none',
+  'aria-pressed:decoration-ink aria-busy:decoration-dashed',
+  'forced-colors:no-underline forced-colors:aria-pressed:underline',
+].join(' ');
+
+const pauseToggle = `${toggle} max-sm:border-l`;
+---
+
+<section
+  aria-label={label}
+  data-reserve
+  class="fixed inset-x-0 bottom-safe-bottom-phone z-20 flex flex-row pr-safe-right-phone pl-safe-left-phone sm:inset-x-auto sm:bottom-safe-bottom sm:left-safe-left sm:flex-col sm:px-0 short:bottom-safe-bottom-phone"
+>
+  <button type="button" data-control="sound" aria-pressed="false" class={toggle}>{sound}</button>
+  <button type="button" data-control="pause" aria-pressed="false" class={pauseToggle}>{pause}</button>
+  <a href={languageHref} hreflang={languageLang} class={link}>
+    <span>{languageVisible}</span>
+    <span class="sr-only" lang={languageLang}>{` ${languageName}`}</span>
+  </a>
+</section>

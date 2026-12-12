@@ -53,8 +53,9 @@ Una sola familia: **Instrument Sans** (OFL, verificada en Google Fonts según `c
 | Nivel | Familia | Tamaño | Interlineado | Tracking | Procedencia |
 |---|---|---|---|---|---|
 | Nombre «Calm» | Instrument Sans 400 | 22 px escritorio, 20 px teléfono (propuesta) | 1 | −0.01 em | Imágenes aprobadas; tamaño por fijar en la muestra |
-| Controles | Instrument Sans 400 | 16 px, con objetivo táctil de 44×44 px | 1.2 | normal | `fundamentos.md` (44 px); imágenes aprobadas |
+| Controles, «Ambiente» y sus opciones | Instrument Sans 400 | 16 px, con objetivo táctil de 44×44 px | 1.2 | normal | `fundamentos.md` (44 px); imágenes aprobadas; encargo 11 |
 | Descripciones de acto (HTML, visibles sin WebGL) | Instrument Sans 400 | 18 px | 1.4 | −0.02 em | `campo-tonal-claro` · Tipografía (texto base de catskills: 1.4× y −0.02 em) |
+| Descripción del ambiente y aviso «sonido no disponible», en `--ink-soft` | Instrument Sans 400 | 14 px | 1.4 | normal | encargo 11 |
 | Firma y colofón | Instrument Sans 400 | 16 px y 14 px | 1.4 | normal | Imagen del cierre aprobada |
 
 Todo en minúsculas de oración, sin mayúsculas espaciadas.
@@ -72,11 +73,17 @@ Todo en minúsculas de oración, sin mayúsculas espaciadas.
 
 Reglas de pantalla:
 
-- El nombre va arriba a la izquierda. Los controles van abajo a la izquierda, apilados y separados por filetes en escritorio, y en fila con filetes verticales en el teléfono (imágenes aprobadas).
-- La interfaz siempre va sobre papel, nunca sobre una aguada. Si el arte cruza su zona, se retira ahí.
+- El nombre va arriba a la izquierda. Los controles van abajo a la izquierda, apilados y separados por filetes en escritorio, y en fila con filetes verticales en el teléfono (imágenes aprobadas). Con el sonido encendido aparece bajo el nombre el botón «Ambiente», con dos opciones y su descripción; la pila de controles no cambia (encargo 11). Si el sonido no está disponible, en su lugar va la línea «sonido no disponible», hasta que se pulse «Sonido» otra vez.
+- «Sonido» y «Pausa» encendidos se marcan con un subrayado de 1 px bajo el texto, de guiones mientras el sonido carga (propuesta del encargo 13, por confirmar con el owner: el estado no estaba definido).
+- Sin WebGL no se ofrece sonido: «Sonido» y «Pausa» se esconden y quedan el póster y la descripción (encargo 13).
+- La interfaz siempre va sobre papel, nunca sobre una aguada. Si el arte cruza su zona, se retira ahí. El selector de ambiente vive en la reserva del nombre y no entra en la franja del charco.
 - El scroll es nativo, sin suavizado que lo secuestre (diagramas, 11-dic-2026; `guides/experimental-interaction.md` §8).
-- Las transiciones de color de los controles duran de 150 a 250 ms (`campo-tonal-claro` · Cómo se mueve, hover medido de 150 a 260 ms). Los tiempos de la pintura se fijan en la muestra: `campo-tonal-claro` no tiene una duración compartida y `sumi-e` solo pide entradas lentas.
-- Movimiento reducido: equivalentes estáticos, sin movimiento autónomo. La pausa congela la pintura, pero no impide recorrer los actos ni controlar el sonido (diagramas).
+- **Tramo reversible del acto II** (encargo 14, propuesta por confirmar con el owner; valores revisados por Fable en los encargos 17 y 18). La pintura se queda fija a la pantalla y el scroll nativo la transforma a lo largo de 1.5 alturas de pantalla (`--spacing-tramo` en `global.css`; con una sola altura se sentiría corto y con tres, vacío). Al avanzar, el pigmento se aclara y el papel se humedece: el charco pierde 40 % de su densidad, clara y profunda por igual, la piedra 20 %, el reflejo del cielo 45 % y el de la piedra 38 %. Cerca de la mitad de la orilla del charco se humedece y el resto queda seco, así que el contorno mezcla borde duro y borde húmedo y no se lee como un difuminado parejo (`tramo` en `src/lib/paint/composition.ts`). Las formas, el papel, los pigmentos y la semilla no cambian, así que se reconoce la misma pintura, y al volver a una posición la composición es idéntica. La curva es suave en los extremos para que el reposo arriba y abajo no tiemble (`liftAt`, en el mismo archivo). Las gotas y el reloj local no dependen del scroll.
+- **Altura estable en el teléfono.** El lienzo mide `100lvh` y la composición se calcula sobre `100svh`: la barra de direcciones de Safari que se encoge o crece no recompone la pintura ni cambia el avance. Hacia abajo, el papel sigue donde el lienzo es más alto que la composición.
+- **Áreas seguras del teléfono** (encargo 16). Cada borde de la interfaz es el mayor entre su margen de diseño y el área segura del dispositivo (`env(safe-area-inset-*)`, con `viewport-fit=cover`), para que el nombre, los controles y el texto no queden bajo la muesca, las esquinas redondeadas ni la barra de inicio. Sin áreas seguras no cambia nada.
+- **Tope del panel de ambiente** (encargo 16). El panel mide, como máximo, lo que queda entre el selector y los controles de abajo, y se desplaza por dentro (`fit-panel` en `global.css`; la cuenta está en rem, así que sigue al texto agrandado). Con texto al 200 % en 320×568 no pisa los controles; el anillo de foco de las opciones sigue completo porque el panel guarda 4 px de aire alrededor. En 720×450 y 320×256 con el texto al 200 % el nombre, el selector y los controles ya no caben juntos aunque el panel esté cerrado: ahí el panel queda en su mínimo y el traslape que queda es de la composición, no del panel (pendiente de decidir con el owner).
+- Las transiciones de color de los controles duran de 150 a 250 ms (`campo-tonal-claro` · Cómo se mueve, hover medido de 150 a 260 ms). El subrayado de «Sonido» y «Pausa» aparece en 200 ms, con el color del subrayado pasando de transparente a `--ink`, y sin transición con movimiento reducido (encargo 16). El selector de ambiente aparece y se despliega solo con opacidad, en 200 ms. Los tiempos de la pintura se fijan en la muestra: `campo-tonal-claro` no tiene una duración compartida y `sumi-e` solo pide entradas lentas.
+- Movimiento reducido: equivalentes estáticos, sin movimiento autónomo. La pausa congela la pintura, pero no impide recorrer los actos ni controlar el sonido (diagramas). Con movimiento reducido la escena no arranca en pausa: la pintura se queda quieta porque el movimiento está congelado, «Pausa» sigue sin presionar y un toque deja un anillo fijo que suena (decisión del arquitecto, encargo 13).
 
 ## Imagen e iconografía
 
@@ -84,7 +91,7 @@ Reglas de pantalla:
 - Granulación del pigmento irregular, que cambia por la superficie y nunca es una textura pareja encima de la imagen.
 - Bordes que alternan entre definidos (donde la pintura secó) y difusos (donde estaba mojada), como en una acuarela real.
 - Papel con carácter orgánico: fibras visibles, irregularidad leve y la temperatura de la V1.
-- Sin iconos: los controles son texto.
+- Sin iconos: los controles son texto. La opción de ambiente elegida se marca con un filete de 1 px en `--ink`, no con un icono.
 - Las imágenes fijas de cada acto (póster sin WebGL, vista previa para redes) se capturan del renderizador real, no de los modelos de imagen.
 
 ## Estructura de páginas
@@ -114,6 +121,7 @@ Reglas de pantalla:
 - Indicador de foco de 2 px en `--ink` en todos los controles (`campo-tonal-claro` · Guardrails; `fundamentos.md`).
 - Objetivos táctiles de 44×44 px: las referencias se quedan cortas en esto y no se copian (`campo-tonal-claro` · Guardrails).
 - El sonido acompaña y nunca satura (owner, diagramas).
+- La grabación del ambiente se descarga solo si alguien la elige con el sonido encendido, y la elección no se guarda entre visitas (encargo 11). El panel de ambiente se abre solo la primera vez que se enciende el sonido en una visita, sin mover el foco; después arranca cerrado (owner, 11-dic-2026).
 
 **No**
 
@@ -159,3 +167,6 @@ Pendiente: se hace sobre el build de la muestra (fase 5).
 - Los tamaños tipográficos son propuestas; se fijan con la muestra en pantalla.
 - El parecido con la app de meditación «Calm» no se ha verificado; queda como regla de precaución.
 - Lo mineral (piedra mojada) no tiene una referencia medida en la biblioteca; la piedra se resuelve en el renderizador.
+- La posición del selector de ambiente solo se comprobó contra el acto II; los actos con nube arriba tendrán que reservar esa zona.
+- El alto del panel de ambiente depende del texto final; se midió con el texto final de Sol.
+- Falta un iPhone con las barras de Safari para comprobar el panel y las reservas.

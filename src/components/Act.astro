@@ -1,0 +1,42 @@
+---
+import type { PosterSet } from '../lib/posters';
+
+interface Props {
+  readonly id: string;
+  readonly heading: string;
+  readonly description: string;
+  readonly posterAlt: string;
+  readonly posters: PosterSet;
+}
+
+const { id, heading, description, posterAlt, posters } = Astro.props;
+---
+
+<section aria-labelledby={id} data-tramo class="relative h-svh scene-active:h-tramo">
+  <div class="sticky top-0 h-svh overflow-hidden">
+    <picture>
+      <source
+        media="(orientation: portrait)"
+        srcset={posters.portrait.src}
+        width={posters.portrait.width}
+        height={posters.portrait.height}
+        type="image/webp"
+      />
+      <img
+        src={posters.landscape.src}
+        width={posters.landscape.width}
+        height={posters.landscape.height}
+        alt={posterAlt}
+        fetchpriority="high"
+        decoding="async"
+        class="absolute inset-0 h-full w-full object-cover"
+      />
+    </picture>
+    <div
+      class="absolute top-copy-top left-safe-left-phone z-20 max-w-copy pr-safe-right-phone sm:left-safe-left scene-active:sr-only"
+    >
+      <h2 id={id} class="text-act font-normal text-ink">{heading}</h2>
+      <p class="mt-2 text-act text-ink">{description}</p>
+    </div>
+  </div>
+</section>

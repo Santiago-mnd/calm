@@ -1,0 +1,45 @@
+---
+import Act from '../components/Act.astro';
+import Brand from '../components/Brand.astro';
+import Controls from '../components/Controls.astro';
+import { homePaths, otherLocale, type Copy } from '../i18n';
+import { actIIPosters } from '../lib/posters';
+
+interface Props {
+  readonly copy: Copy;
+}
+
+const { copy } = Astro.props;
+---
+
+<Brand name={copy.siteName} ambient={copy.controls.ambient} soundUnavailable={copy.controls.soundUnavailable} />
+<main>
+  <Act
+    id="act-ii"
+    heading={copy.actII.heading}
+    description={copy.actII.description}
+    posterAlt={copy.actII.posterAlt}
+    posters={actIIPosters}
+  />
+</main>
+<div data-stage class="pointer-events-none fixed inset-x-0 top-0 z-10 h-svh">
+  <canvas
+    aria-hidden="true"
+    class="absolute top-0 left-0 block h-lvh w-full opacity-0 transition-opacity duration-500 ease-calm scene-live:opacity-100 motion-reduce:transition-none"
+  ></canvas>
+</div>
+<Controls
+  label={copy.controls.label}
+  sound={copy.controls.sound}
+  pause={copy.controls.pause}
+  languageVisible={copy.controls.languageVisible}
+  languageName={copy.controls.languageName}
+  languageLang={copy.controls.languageLang}
+  languageHref={homePaths[otherLocale(copy.locale)]}
+/>
+
+<script>
+  import { boot } from '../lib/scene/boot';
+
+  boot();
+</script>

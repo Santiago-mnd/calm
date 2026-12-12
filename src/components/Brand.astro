@@ -1,0 +1,23 @@
+---
+import type { AmbientCopy } from '../i18n';
+import AmbientPicker from './AmbientPicker.astro';
+
+interface Props {
+  readonly name: string;
+  readonly ambient?: AmbientCopy;
+  readonly soundUnavailable?: string;
+}
+
+const { name, ambient, soundUnavailable } = Astro.props;
+---
+
+<header data-reserve class="fixed top-safe-top-phone left-safe-left-phone z-20 sm:top-safe-top sm:left-safe-left short:top-safe-top-phone">
+  <h1 class="text-brand-phone font-normal text-ink sm:text-brand">{name}</h1>
+  {ambient && <AmbientPicker copy={ambient} />}
+  {
+    soundUnavailable && (
+      <p role="status" data-sound-note data-text={soundUnavailable} class="text-note text-ink-soft not-empty:mt-2" />
+    )
+  }
+  {ambient && <div role="status" data-ambient-live class="sr-only" />}
+</header>
