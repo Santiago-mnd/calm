@@ -33,6 +33,11 @@ const contextAttributes = {
   powerPreference: 'default',
 } as const;
 
+function releaseCssSize(canvas: HTMLCanvasElement): void {
+  canvas.style.removeProperty('width');
+  canvas.style.removeProperty('height');
+}
+
 function linked(gl: WebGL2RenderingContext | WebGLRenderingContext, program: Program): boolean {
   return Boolean(program.program) && gl.getProgramParameter(program.program, gl.LINK_STATUS) === true;
 }
@@ -41,6 +46,7 @@ export function createPainter(canvas: HTMLCanvasElement): Painter | null {
   if (!canvas.getContext('webgl2', contextAttributes)) return null;
   const renderer = new Renderer({ canvas, webgl: 2, dpr: 1, autoClear: false, ...contextAttributes });
   if (!renderer.isWebgl2) return null;
+  releaseCssSize(canvas);
   const gl = renderer.gl;
   const textures = new TextureRegistry(gl);
   const geometry = new Triangle(gl);
@@ -92,6 +98,7 @@ export function createPainter(canvas: HTMLCanvasElement): Painter | null {
     resize(width, height, dpr) {
       renderer.dpr = dpr;
       renderer.setSize(width, height);
+      releaseCssSize(canvas);
       const resolution = uniforms.uResolution?.value;
       if (resolution instanceof Float32Array) resolution.set([gl.drawingBufferWidth, gl.drawingBufferHeight]);
       if (uniforms.uDpr) uniforms.uDpr.value = gl.drawingBufferHeight / height;
