@@ -1,3 +1,4 @@
+import { createContext, resumeContext, suspendContext, takePrimedContext, unlock } from './context';
 import { unit } from './dsp';
 import type { AudioFailure, AudioState } from './types';
 import { volumeToGain, volumeTuning } from './volume';
@@ -58,33 +59,11 @@ export interface Engine {
 type Listener = (state: AudioState) => void;
 
 function defaultCreateContext(): AudioContext {
-  const scope = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
-  const Constructor = scope.AudioContext ?? scope.webkitAudioContext;
-  if (!Constructor) throw new Error('Web Audio no está disponible');
-  return new Constructor({ latencyHint: 'interactive' });
+  return takePrimedContext() ?? createContext();
 }
 
 function defaultVisibility(): VisibilitySource | null {
   return typeof document === 'undefined' ? null : document;
-}
-
-function resumeContext(context: AudioContext): Promise<void> {
-  try {
-    return context.resume();
-  } catch (error) {
-    return Promise.reject(error);
-  }
-}
-
-function unlock(context: AudioContext): void {
-  try {
-    const source = context.createBufferSource();
-    source.buffer = context.createBuffer(1, 1, 22050);
-    source.connect(context.destination);
-    source.start(0);
-  } catch {
-    return;
-  }
 }
 
 export function createEngine(options: EngineOptions): Engine {
@@ -107,6 +86,8 @@ export function createEngine(options: EngineOptions): Engine {
   let announced = false;
   let destroyed = false;
   let preparing: Promise<void> | null = null;
+  let resuming: Promise<void> | null = null;
+  let suspending: Promise<void> | null = null;
   let suspendTimer: ReturnType<typeof setTimeout> | null = null;
   let loadTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -124,14 +105,6 @@ export function createEngine(options: EngineOptions): Engine {
     loadTimer = null;
   }
 
-  function scheduleSuspend(): void {
-    clearSuspendTimer();
-    suspendTimer = setTimeout(() => {
-      suspendTimer = null;
-      if (context && context.state === 'running' && (!wanted || hidden)) quietly(() => context?.suspend());
-    }, suspendDelayMs);
-  }
-
   function quietly(action: () => Promise<void> | undefined): void {
     try {
       action()?.catch(() => undefined);
@@ -140,10 +113,62 @@ export function createEngine(options: EngineOptions): Engine {
     }
   }
 
+  function wantsRunning(): boolean {
+    return wanted && !hidden;
+  }
+
+  function scheduleSuspend(): void {
+    clearSuspendTimer();
+    suspendTimer = setTimeout(() => {
+      suspendTimer = null;
+      suspendIfIdle();
+    }, suspendDelayMs);
+  }
+
+  function ensureSuspend(): void {
+    if (suspendTimer !== null || suspending || wantsRunning()) return;
+    if (context && context.state === 'running') scheduleSuspend();
+  }
+
+  function suspendIfIdle(): void {
+    const target = context;
+    if (!target || destroyed || wantsRunning() || suspending || resuming || target.state !== 'running') return;
+    const operation = suspendContext(target);
+    suspending = operation;
+    const finish = (): void => {
+      if (suspending !== operation || destroyed) return;
+      suspending = null;
+      update();
+      resumeIfNeeded();
+    };
+    operation.then(finish, finish);
+  }
+
+  function startResume(target: AudioContext): Promise<void> {
+    const operation = resumeContext(target);
+    resuming = operation;
+    const finish = (): void => {
+      if (resuming !== operation || destroyed) return;
+      resuming = null;
+      update();
+      ensureSuspend();
+    };
+    operation.then(finish, finish);
+    return operation;
+  }
+
+  function resumeIfNeeded(): void {
+    const target = context;
+    if (!target || destroyed || !wantsRunning() || resuming || suspending) return;
+    if (target.state === 'running' || target.state === 'closed') return;
+    clearSuspendTimer();
+    startResume(target);
+  }
+
   function derive(): AudioState {
     if (!wanted) return 'off';
     if (starting) return 'loading';
-    if (hidden || !context || context.state !== 'running') return 'interrupted';
+    if (hidden || !context || context.state !== 'running' || suspending) return 'interrupted';
     return 'on';
   }
 
@@ -234,7 +259,7 @@ export function createEngine(options: EngineOptions): Engine {
     starting = true;
     retried = false;
     unlock(current);
-    const resuming = resumeContext(current);
+    const resumed = startResume(current);
     if (!preparing) {
       preparing = options.prepare(current).catch((error: unknown) => {
         preparing = null;
@@ -246,7 +271,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (mine === epoch && starting) fail();
     }, loadTimeoutMs);
     update();
-    Promise.all([resuming, preparing]).then(
+    Promise.all([resumed, preparing]).then(
       () => {
         if (mine !== epoch || destroyed) return;
         clearLoadTimer();
@@ -269,31 +294,26 @@ export function createEngine(options: EngineOptions): Engine {
     starting = false;
     clearLoadTimer();
     update();
+    ensureSuspend();
   }
 
   function retry(): void {
     retried = true;
-    if (!context) return;
-    const current = context;
-    resumeContext(current).then(update, update);
+    if (context) startResume(context);
   }
 
   function onStateChange(): void {
     update();
-    if (wanted && !starting && !hidden && context && context.state !== 'running' && context.state !== 'closed') {
-      const current = context;
-      resumeContext(current).then(update, () => undefined);
-    }
+    resumeIfNeeded();
+    ensureSuspend();
   }
 
   function onVisibility(): void {
     hidden = Boolean(visibility?.hidden);
     if (!context) return;
-    if (!hidden && wanted && !starting && context.state !== 'running') {
-      const current = context;
-      resumeContext(current).then(update, () => undefined);
-    }
+    resumeIfNeeded();
     update();
+    ensureSuspend();
   }
 
   visibility?.addEventListener('visibilitychange', onVisibility);
@@ -344,6 +364,8 @@ export function createEngine(options: EngineOptions): Engine {
       starting = false;
       clearLoadTimer();
       clearSuspendTimer();
+      resuming = null;
+      suspending = null;
       visibility?.removeEventListener('visibilitychange', onVisibility);
       const closing = context;
       if (state !== 'off') {

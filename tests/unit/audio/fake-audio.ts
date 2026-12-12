@@ -123,7 +123,9 @@ export class FakeSource extends FakeNode {
   }
 }
 
-export type ResumeMode = 'resolve' | 'pending' | 'reject';
+export type ResumeMode = 'resolve' | 'pending' | 'reject' | 'hold';
+
+export type SuspendMode = 'resolve' | 'reject' | 'hold';
 
 export class FakeAudioContext {
   state = 'suspended';
@@ -141,6 +143,9 @@ export class FakeAudioContext {
   suspendCalls = 0;
   closeCalls = 0;
   resumeMode: ResumeMode = 'resolve';
+  suspendMode: SuspendMode = 'resolve';
+  private readonly heldResumes: Array<() => void> = [];
+  private readonly heldSuspends: Array<() => void> = [];
   decodeResult: FakeBuffer | null = null;
 
   addEventListener(type: string, listener: () => void): void {
@@ -162,12 +167,37 @@ export class FakeAudioContext {
     this.resumeCalls += 1;
     if (this.resumeMode === 'pending') return new Promise(() => undefined);
     if (this.resumeMode === 'reject') return Promise.reject(new Error('resume bloqueado'));
+    if (this.resumeMode === 'hold') {
+      return new Promise((resolve) => {
+        this.heldResumes.push(() => {
+          this.setState('running');
+          resolve();
+        });
+      });
+    }
     return Promise.resolve().then(() => this.setState('running'));
   }
 
   suspend(): Promise<void> {
     this.suspendCalls += 1;
+    if (this.suspendMode === 'reject') return Promise.reject(new Error('suspend bloqueado'));
+    if (this.suspendMode === 'hold') {
+      return new Promise((resolve) => {
+        this.heldSuspends.push(() => {
+          this.setState('suspended');
+          resolve();
+        });
+      });
+    }
     return Promise.resolve().then(() => this.setState('suspended'));
+  }
+
+  releaseResumes(): void {
+    for (const release of this.heldResumes.splice(0)) release();
+  }
+
+  releaseSuspends(): void {
+    for (const release of this.heldSuspends.splice(0)) release();
   }
 
   close(): Promise<void> {

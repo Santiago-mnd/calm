@@ -4,7 +4,7 @@ import { FakeSound } from './support/fake-sound';
 
 function setup(load: () => Promise<SoundAudio>) {
   const view = { pressed: false, busy: false, unavailable: false };
-  const calls = { loads: 0, onAudio: 0, soundOn: [] as boolean[] };
+  const calls = { loads: 0, onAudio: 0, soundOn: [] as boolean[], primes: 0, releases: 0, order: [] as string[] };
   const soundView: SoundView = {
     setPressed: (value) => (view.pressed = value),
     setBusy: (value) => (view.busy = value),
@@ -15,9 +15,17 @@ function setup(load: () => Promise<SoundAudio>) {
     prefs: { setSoundOn: (value) => calls.soundOn.push(value) },
     loadAudio: () => {
       calls.loads += 1;
+      calls.order.push('load');
       return load();
     },
     onAudio: () => (calls.onAudio += 1),
+    gesture: {
+      prime: () => {
+        calls.primes += 1;
+        calls.order.push('prime');
+      },
+      release: () => (calls.releases += 1),
+    },
   });
   return { view, calls, control };
 }
@@ -122,5 +130,71 @@ describe('control de sonido', () => {
     expect(view.unavailable).toBe(false);
     expect(calls.loads).toBe(2);
     expect(audio.toggles).toBe(1);
+  });
+
+  it('con el módulo en camino, el clic prepara el contexto de forma síncrona y antes de pedir el módulo', () => {
+    const { control, calls } = setup(() => new Promise<SoundAudio>(() => undefined));
+    control.click();
+    expect(calls.primes).toBe(1);
+    expect(calls.order).toEqual(['prime', 'load']);
+  });
+
+  it('el módulo ya pedido por la intención no impide preparar el contexto en el clic', () => {
+    const { control, calls } = setup(() => new Promise<SoundAudio>(() => undefined));
+    control.intent();
+    expect(calls.primes).toBe(0);
+    control.click();
+    expect(calls.primes).toBe(1);
+    expect(calls.loads).toBe(1);
+    expect(calls.order).toEqual(['load', 'prime']);
+  });
+
+  it('la intención por sí sola nunca prepara el contexto', async () => {
+    const { control, calls } = setup(() => Promise.resolve(new FakeSound()));
+    control.intent();
+    control.intent();
+    await flush();
+    expect(calls.primes).toBe(0);
+    expect(calls.releases).toBe(0);
+  });
+
+  it('con el audio ya cargado, el clic no prepara contexto: toggle lo hace dentro del gesto', async () => {
+    const audio = new FakeSound();
+    const { control, calls } = setup(() => Promise.resolve(audio));
+    control.intent();
+    await flush();
+    control.click();
+    expect(calls.primes).toBe(0);
+    expect(audio.toggles).toBe(1);
+  });
+
+  it('cada clic mientras el módulo llega reanuda dentro de su gesto', () => {
+    const { control, calls } = setup(() => new Promise<SoundAudio>(() => undefined));
+    control.click();
+    control.click();
+    expect(calls.primes).toBe(2);
+    expect(calls.loads).toBe(1);
+  });
+
+  it('si el módulo no carga, suelta el contexto preparado', async () => {
+    const { control, calls } = setup(() => Promise.reject(new Error('sin red')));
+    control.click();
+    expect(calls.releases).toBe(0);
+    await flush();
+    expect(calls.primes).toBe(1);
+    expect(calls.releases).toBe(1);
+  });
+
+  it('el módulo llega y recibe el toggle después de preparar el contexto', async () => {
+    const audio = new FakeSound();
+    let arrive: (audio: SoundAudio) => void = () => undefined;
+    const { control, calls } = setup(() => new Promise<SoundAudio>((resolve) => (arrive = resolve)));
+    control.click();
+    expect(audio.toggles).toBe(0);
+    arrive(audio);
+    await flush();
+    expect(audio.toggles).toBe(1);
+    expect(calls.primes).toBe(1);
+    expect(calls.releases).toBe(0);
   });
 });

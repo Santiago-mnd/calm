@@ -6,6 +6,69 @@ test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
 const sound = (page: Page) => page.getByRole('button', { name: 'Sonido' });
 const ambientButton = (page: Page) => page.getByRole('button', { name: 'Ambiente' });
 
+interface GestureLog {
+  created: Array<{ sameTask: boolean; active: boolean }>;
+  resumed: Array<{ sameTask: boolean }>;
+  states: string[];
+}
+
+interface AudioChunkProbe {
+  served: number;
+}
+
+async function watchContexts(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const log = { created: [] as Array<{ sameTask: boolean; active: boolean }>, resumed: [] as Array<{ sameTask: boolean }>, contexts: [] as AudioContext[] };
+    Object.assign(window, { __gesture: log });
+    let sameTask = false;
+    window.addEventListener(
+      'click',
+      () => {
+        sameTask = true;
+        setTimeout(() => {
+          sameTask = false;
+        }, 0);
+      },
+      true,
+    );
+    const Original = window.AudioContext;
+    window.AudioContext = new Proxy(Original, {
+      construct(target, args, newTarget) {
+        const created = Reflect.construct(target, args, newTarget) as AudioContext;
+        log.created.push({ sameTask, active: navigator.userActivation.isActive });
+        log.contexts.push(created);
+        return created;
+      },
+    });
+    const resume = Original.prototype.resume;
+    Original.prototype.resume = function (this: AudioContext) {
+      log.resumed.push({ sameTask });
+      return resume.call(this);
+    };
+  });
+}
+
+function gestureLog(page: Page): Promise<GestureLog> {
+  return page.evaluate(() => {
+    const log = (window as unknown as { __gesture: GestureLog & { contexts: AudioContext[] } }).__gesture;
+    return { created: [...log.created], resumed: [...log.resumed], states: log.contexts.map((context) => context.state) };
+  });
+}
+
+async function delayAudioChunk(page: Page, delayMs: number): Promise<AudioChunkProbe> {
+  const probe = { served: 0 };
+  await page.route('**/_astro/*.js', async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (body.includes('createDynamicsCompressor')) {
+      probe.served += 1;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+    await route.fulfill({ response, body });
+  });
+  return probe;
+}
+
 async function turnOn(page: Page): Promise<void> {
   await sound(page).click();
   await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
@@ -92,6 +155,46 @@ test('sin audio disponible se dice bajo el nombre hasta pulsar Sonido otra vez',
   await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
   await expect(sound(page)).not.toHaveAttribute('aria-busy', 'true', { timeout: 30_000 });
   await expect(ambientButton(page)).toBeVisible();
+});
+
+test('el primer toque con caché limpia y el módulo de audio demorado 3 s crea y reanuda el contexto dentro del gesto', async ({ page }) => {
+  await watchContexts(page);
+  const chunk = await delayAudioChunk(page, 3000);
+  await openLive(page);
+  await sound(page).hover();
+  expect((await gestureLog(page)).created).toHaveLength(0);
+  await sound(page).click();
+  const atClick = await gestureLog(page);
+  expect(chunk.served).toBe(1);
+  expect(atClick.created).toEqual([{ sameTask: true, active: true }]);
+  expect(atClick.resumed.length).toBeGreaterThan(0);
+  expect(atClick.resumed.every((entry) => entry.sameTask)).toBe(true);
+  await expect(sound(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(sound(page)).not.toHaveAttribute('aria-busy', 'true', { timeout: 30_000 });
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-sound-note]')).toBeHidden();
+  await expect(ambientButton(page)).toBeVisible();
+  const settled = await gestureLog(page);
+  expect(settled.created).toHaveLength(1);
+  expect(settled.states).toEqual(['running']);
+});
+
+test('con el módulo de audio ya cargado, el primer toque también crea el contexto dentro del gesto', async ({ page }) => {
+  await watchContexts(page);
+  const chunk = await delayAudioChunk(page, 0);
+  await openLive(page);
+  await sound(page).hover();
+  await expect.poll(() => chunk.served, { timeout: 30_000 }).toBe(1);
+  await page.waitForTimeout(500);
+  expect((await gestureLog(page)).created).toHaveLength(0);
+  await sound(page).click();
+  const atClick = await gestureLog(page);
+  expect(atClick.created).toEqual([{ sameTask: true, active: true }]);
+  expect(atClick.resumed.every((entry) => entry.sameTask)).toBe(true);
+  await expect(sound(page)).not.toHaveAttribute('aria-busy', 'true', { timeout: 30_000 });
+  await expect(page.locator('[data-sound-note]')).toBeHidden();
+  expect((await gestureLog(page)).states).toEqual(['running']);
 });
 
 test('cada gota suena desde su evento y la pausa las silencia', async ({ page }) => {

@@ -1,3 +1,4 @@
+import { primeContext, releasePrimedContext } from '../audio/context';
 import type { DropEvent } from '../paint/drops';
 import type { Prefs } from '../prefs';
 import { bindPicker, type AudioStateLike, type PickerAudio } from './ambient-picker';
@@ -13,12 +14,20 @@ export interface SoundView {
   showUnavailable(shown: boolean): void;
 }
 
+export interface GestureContext {
+  prime(): void;
+  release(): void;
+}
+
 export interface SoundOptions {
   readonly view: SoundView;
   readonly prefs: Pick<Prefs, 'setSoundOn'>;
   readonly loadAudio: () => Promise<SoundAudio>;
   readonly onAudio: (audio: SoundAudio) => void;
+  readonly gesture: GestureContext;
 }
+
+const gestureContext: GestureContext = { prime: primeContext, release: releasePrimedContext };
 
 export interface SoundControl {
   click(): void;
@@ -26,7 +35,7 @@ export interface SoundControl {
   audio(): SoundAudio | null;
 }
 
-export function createSoundControl({ view, prefs, loadAudio, onAudio }: SoundOptions): SoundControl {
+export function createSoundControl({ view, prefs, loadAudio, onAudio, gesture }: SoundOptions): SoundControl {
   let audio: SoundAudio | null = null;
   let loading: Promise<SoundAudio> | null = null;
 
@@ -59,11 +68,13 @@ export function createSoundControl({ view, prefs, loadAudio, onAudio }: SoundOpt
         audio.toggle();
         return;
       }
+      gesture.prime();
       view.setPressed(true);
       view.setBusy(true);
       load().then(
         (loaded) => loaded.toggle(),
         () => {
+          gesture.release();
           view.setBusy(false);
           view.setPressed(false);
           view.showUnavailable(true);
@@ -100,6 +111,7 @@ function bindSound(prefs: Prefs, loadAudio: SoundOptions['loadAudio'], onAudio: 
       bindPicker(audio, () => button.focus());
       onAudio(audio);
     },
+    gesture: gestureContext,
   });
   button.addEventListener('click', () => control.click());
   button.addEventListener('pointerenter', () => control.intent(), { once: true });

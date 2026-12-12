@@ -506,6 +506,191 @@ describe('interrupciones', () => {
   });
 });
 
+describe('reanudación única', () => {
+  it('volver a visible con suspend() en vuelo espera a que termine y reanuda una sola vez', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+    fake.suspendMode = 'hold';
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.state).toBe('running');
+    visibility.set(false);
+    expect(fake.resumeCalls).toBe(1);
+    expect(engine.state).toBe('interrupted');
+    fake.releaseSuspends();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.resumeCalls).toBe(2);
+    expect(fake.state).toBe('running');
+    expect(engine.state).toBe('on');
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.suspendCalls).toBe(1);
+    expect(engine.state).toBe('on');
+  });
+
+  it('si se vuelve a ocultar mientras suspend() sigue en vuelo, no reanuda al terminar', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.suspendMode = 'hold';
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    visibility.set(false);
+    visibility.set(true);
+    fake.releaseSuspends();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(fake.resumeCalls).toBe(1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.state).toBe('suspended');
+    expect(engine.state).toBe('interrupted');
+  });
+
+  it('apagar durante la carga deja el contexto suspendido cuando la reanudación termina tarde', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, release, ready } = harness({}, true);
+    fake.resumeMode = 'hold';
+    engine.toggle();
+    expect(engine.state).toBe('loading');
+    expect(fake.resumeCalls).toBe(1);
+    engine.toggle();
+    expect(engine.state).toBe('off');
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(0);
+    fake.releaseResumes();
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.state).toBe('running');
+    expect(engine.state).toBe('off');
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.state).toBe('suspended');
+    expect(ready()).toBe(0);
+    expect(engine.state).toBe('off');
+  });
+
+  it('apagar y volver a encender durante la carga deja el contexto sonando y sin suspender', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, release, ready } = harness({}, true);
+    fake.resumeMode = 'hold';
+    engine.toggle();
+    engine.toggle();
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(2);
+    fake.releaseResumes();
+    release();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs * 3);
+    expect(engine.state).toBe('on');
+    expect(ready()).toBe(1);
+    expect(fake.suspendCalls).toBe(0);
+    expect(fake.state).toBe('running');
+  });
+
+  it('el cambio de estado del sistema y la visibilidad comparten una sola reanudación', async () => {
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'hold';
+    visibility.set(true);
+    fake.setState('interrupted');
+    expect(fake.resumeCalls).toBe(1);
+    visibility.set(false);
+    expect(fake.resumeCalls).toBe(2);
+    fake.setState('suspended');
+    fake.setState('interrupted');
+    visibility.set(true);
+    visibility.set(false);
+    expect(fake.resumeCalls).toBe(2);
+    fake.releaseResumes();
+    await settle();
+    expect(fake.resumeCalls).toBe(2);
+    expect(engine.state).toBe('on');
+  });
+
+  it('bloquear y regresar reanuda una vez, aunque el sistema avise de nuevo', async () => {
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await settle();
+    visibility.set(true);
+    fake.setState('interrupted');
+    await settle();
+    expect(fake.resumeCalls).toBe(1);
+    expect(engine.state).toBe('interrupted');
+    visibility.set(false);
+    expect(fake.resumeCalls).toBe(2);
+    await settle();
+    expect(engine.state).toBe('on');
+    fake.setState('running');
+    await settle();
+    expect(fake.resumeCalls).toBe(2);
+    expect(engine.state).toBe('on');
+  });
+
+  it('una reanudación rechazada no se reintenta sola', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'reject';
+    fake.setState('interrupted');
+    await settle();
+    await settle();
+    expect(fake.resumeCalls).toBe(2);
+    expect(engine.state).toBe('interrupted');
+  });
+
+  it('un suspend() rechazado no bloquea las reanudaciones siguientes', async () => {
+    vi.useFakeTimers();
+    const { engine, fake, visibility } = harness();
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    fake.suspendMode = 'reject';
+    visibility.set(true);
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(1);
+    expect(fake.state).toBe('running');
+    visibility.set(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+    fake.suspendMode = 'resolve';
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(engineTuning.suspendDelayMs + 1);
+    expect(fake.suspendCalls).toBe(2);
+    expect(fake.state).toBe('suspended');
+    engine.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(engine.state).toBe('on');
+  });
+
+  it('el toque estando interrumpido llama resume() dentro del gesto aunque haya una reanudación pendiente', async () => {
+    const { engine, fake } = harness();
+    engine.toggle();
+    await settle();
+    fake.resumeMode = 'hold';
+    fake.setState('interrupted');
+    expect(fake.resumeCalls).toBe(2);
+    engine.toggle();
+    expect(fake.resumeCalls).toBe(3);
+    fake.releaseResumes();
+    await settle();
+    expect(engine.state).toBe('on');
+  });
+
+  it('destruir con una reanudación pendiente no deja trabajo ni avisos', async () => {
+    const { engine, fake, states } = harness();
+    fake.resumeMode = 'hold';
+    engine.toggle();
+    engine.destroy();
+    fake.releaseResumes();
+    await settle();
+    expect(fake.closeCalls).toBe(1);
+    expect(fake.suspendCalls).toBe(0);
+    expect(states.at(-1)).toBe('off');
+  });
+});
+
 describe('fallos', () => {
   it('sin Web Audio se queda apagado y lo dice', () => {
     const { engine, states } = harness({
