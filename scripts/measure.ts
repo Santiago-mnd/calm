@@ -48,6 +48,36 @@ async function weigh(browser: Browser, url: string, turnSoundOn: boolean): Promi
   }
 }
 
+function countCalls(): void {
+  const counters = { draws: 0, textures: 0, liveTextures: 0, framebuffers: 0, renderbuffers: 0, programs: 0, rafRequests: 0 };
+  Object.assign(window, { __calmCounters: counters });
+  const proto = WebGL2RenderingContext.prototype;
+  const wrap = <K extends keyof WebGL2RenderingContext>(name: K, after: () => void) => {
+    const original = proto[name] as unknown as (...args: unknown[]) => unknown;
+    Object.defineProperty(proto, name, {
+      value(this: WebGL2RenderingContext, ...args: unknown[]) {
+        after();
+        return original.apply(this, args);
+      },
+    });
+  };
+  wrap('drawArrays', () => counters.draws++);
+  wrap('drawElements', () => counters.draws++);
+  wrap('createTexture', () => {
+    counters.textures++;
+    counters.liveTextures++;
+  });
+  wrap('deleteTexture', () => counters.liveTextures--);
+  wrap('createFramebuffer', () => counters.framebuffers++);
+  wrap('createRenderbuffer', () => counters.renderbuffers++);
+  wrap('createProgram', () => counters.programs++);
+  const originalFrame = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (callback) => {
+    counters.rafRequests++;
+    return originalFrame(callback);
+  };
+}
+
 function kilobytes(bytes: number): number {
   return Math.round((bytes / 1024) * 100) / 100;
 }
@@ -83,35 +113,7 @@ try {
   const page = await context.newPage();
   await page.clock.install({ time: 0 });
   await page.clock.pauseAt(1000);
-  await page.addInitScript(() => {
-    const counters = { draws: 0, textures: 0, liveTextures: 0, framebuffers: 0, renderbuffers: 0, programs: 0, rafRequests: 0 };
-    Object.assign(window, { __calmCounters: counters });
-    const proto = WebGL2RenderingContext.prototype;
-    const wrap = <K extends keyof WebGL2RenderingContext>(name: K, after: () => void) => {
-      const original = proto[name] as unknown as (...args: unknown[]) => unknown;
-      Object.defineProperty(proto, name, {
-        value(this: WebGL2RenderingContext, ...args: unknown[]) {
-          after();
-          return original.apply(this, args);
-        },
-      });
-    };
-    wrap('drawArrays', () => counters.draws++);
-    wrap('drawElements', () => counters.draws++);
-    wrap('createTexture', () => {
-      counters.textures++;
-      counters.liveTextures++;
-    });
-    wrap('deleteTexture', () => counters.liveTextures--);
-    wrap('createFramebuffer', () => counters.framebuffers++);
-    wrap('createRenderbuffer', () => counters.renderbuffers++);
-    wrap('createProgram', () => counters.programs++);
-    const originalFrame = window.requestAnimationFrame.bind(window);
-    window.requestAnimationFrame = (callback) => {
-      counters.rafRequests++;
-      return originalFrame(callback);
-    };
-  });
+  await page.addInitScript(countCalls);
   const read = (target: Page) => target.evaluate(() => ({ ...(window as unknown as { __calmCounters: Counters }).__calmCounters }));
   const delta = (before: Counters, after: Counters) => ({ draws: after.draws - before.draws, rafRequests: after.rafRequests - before.rafRequests });
 
@@ -212,6 +214,62 @@ try {
     ),
   );
   await context.close();
+
+  const scrollContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+  const scrollPage = await scrollContext.newPage();
+  await scrollPage.clock.install({ time: 0 });
+  await scrollPage.clock.pauseAt(1000);
+  await scrollPage.addInitScript(countCalls);
+  await scrollPage.goto(baseUrl, { waitUntil: 'load' });
+  const scrollDeadline = Date.now() + 120_000;
+  while ((await scrollPage.evaluate(() => document.documentElement.dataset.scene)) === 'pending') {
+    if (Date.now() > scrollDeadline) throw new Error('la escena no quedó viva');
+    await scrollPage.clock.runFor(32);
+    await scrollPage.waitForTimeout(400);
+  }
+  await scrollPage.clock.runFor(32);
+  await scrollPage.waitForTimeout(700);
+  await scrollPage.locator('[data-control="pause"]').click();
+  await scrollPage.clock.runFor(32);
+  await scrollPage.waitForTimeout(500);
+  const travel = await scrollPage.evaluate(() => {
+    const section = document.querySelector('[data-tramo]');
+    const canvas = document.querySelector('[data-stage] canvas');
+    return section && canvas ? section.getBoundingClientRect().height - canvas.getBoundingClientRect().height : 0;
+  });
+  const scrollSteps: Array<{ avance: number; scrollY: number; cuadros: number; pedidosDeCuadro: number }> = [];
+  for (const progress of [0.25, 0.5, 1, 0.5, 0]) {
+    const before = await read(scrollPage);
+    const scrollY = await scrollPage.evaluate((top) => {
+      window.scrollTo({ top, behavior: 'instant' });
+      return window.scrollY;
+    }, Math.round(progress * travel));
+    for (let step = 0; step < 4; step += 1) {
+      await scrollPage.clock.runFor(16);
+      await scrollPage.waitForTimeout(120);
+    }
+    const after = await read(scrollPage);
+    scrollSteps.push({ avance: progress, scrollY, cuadros: after.draws - before.draws, pedidosDeCuadro: after.rafRequests - before.rafRequests });
+  }
+  const scrollRestStart = await read(scrollPage);
+  await scrollPage.clock.runFor(2000);
+  const scrollRestEnd = await read(scrollPage);
+  console.log(
+    JSON.stringify(
+      {
+        scrollEnPausa: {
+          recorridoPx: travel,
+          cambios: scrollSteps,
+          reposo2sTrasElScroll: delta(scrollRestStart, scrollRestEnd),
+          texturasVivas: scrollRestEnd.liveTextures,
+          nota: 'cuadros = llamadas de dibujo; hay una por cuadro dibujado, y pedidosDeCuadro cuenta el rAF del seguidor del scroll y el del bucle',
+        },
+      },
+      null,
+      2,
+    ),
+  );
+  await scrollContext.close();
 } finally {
   await browser.close();
 }
