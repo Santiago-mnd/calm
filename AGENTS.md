@@ -42,7 +42,7 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 **No habilitado.** Rige «Merge antes de continuar»: el owner prueba y ordena el merge de todo PR con código. Para habilitarlo faltan:
 
 1. Protección de `main` y CI que bloquee el merge en rojo (necesita el sí del owner).
-2. Prueba de humo después de cada despliegue (`scripts/smoke.ts`, por escribir).
+2. Prueba de humo después de cada despliegue: escrita en `scripts/smoke.ts` (12-dic-2026). Falta correrla contra un despliegue real, en la fase 8.
 3. Simulacro de rollback con el owner presente (`wrangler rollback`, fase 8).
 4. No aplica: Calm no tiene base de datos.
 
@@ -60,11 +60,13 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 
 | Comando | Qué hace |
 |---|---|
+| `pnpm dev` | Servidor de desarrollo de Astro en `127.0.0.1` (`--port` fija el puerto; verificado con `--port 4584`). En 7.5.1 se manda solo a segundo plano y escapa del `timeout`: se apaga con `pnpm exec astro dev stop` |
 | `pnpm check` | `astro check` y `tsc --noEmit` |
 | `pnpm build` | Build estático en `dist/` |
 | `pnpm test` | Vitest (`lib/paint`, uniforms y frontera de OGL) |
-| `pnpm test:e2e` | Playwright con Chromium y SwiftShader. Su servidor vive 1800 s y sirve `dist/`, o el directorio de `CALM_DIST` |
+| `pnpm test:e2e` | Playwright con Chromium y SwiftShader. Su servidor vive 1800 s (`CALM_SERVER_SECONDS` lo cambia) y sirve `dist/`, o el directorio de `CALM_DIST` |
 | `timeout 600 pnpm preview` | Sirve `dist/` con `scripts/serve.ts`. No se usa `astro preview`: en 7.5.1 se manda solo a segundo plano y escapa del `timeout` |
+| `node scripts/smoke.ts <url>` | Prueba de humo sin navegador: `/` y `/en/` con su encabezado, descripción y meta, pósteres y módulos que cargan, `robots.txt` y sitemap, 404 de cada idioma y las grabaciones. Sale con 0 si todo está en orden y con 1 si algo falla (con una línea por falla) o si la URL no responde |
 | `node scripts/capture.ts <url> <dir>` | Capturas del renderer real en escritorio y teléfono |
 | `node scripts/posters.ts <url> public/posters` | Pósters desde el renderer real |
 | `node scripts/measure.ts <url>` | Llamadas de dibujo, pasadas, destinos de render, texturas y cuadros |
