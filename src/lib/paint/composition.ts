@@ -102,6 +102,16 @@ const puddleMarginFromReserve = 0.05;
 
 export const stillProgress = 0;
 
+export const tramo = {
+  puddleShallow: 0.6,
+  puddleDeep: 0.52,
+  stonePigment: 0.8,
+  stoneReflection: 0.62,
+  skyLoad: 0.55,
+  puddleWetness: [0.3, 0.78],
+  planeWetness: 0.22,
+} as const;
+
 export function describeViewport(width: number, height: number): Viewport {
   const orientation: Orientation = width >= height ? 'landscape' : 'portrait';
   return { width, height, orientation };
@@ -113,6 +123,11 @@ function clamp01(value: number): number {
 
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+export function liftAt(progress: number): number {
+  const t = clamp01(progress);
+  return t * t * (3 - 2 * t);
 }
 
 function frameFor(viewport: Viewport, reserves: readonly Rect[]): Frame {
@@ -153,7 +168,7 @@ function lobeBox(lobes: readonly Lobe[], margin: number): Box {
   return boxAround(corners, margin);
 }
 
-function composeStone(frame: Frame, random: Random): Stone {
+function composeStone(frame: Frame, lift: number, random: Random): Stone {
   const outline = stoneOutline.map((point) => [point[0] + spread(random, 0.012), point[1] + spread(random, 0.012)] as const);
   const planes = stonePlanes.map((recipe): StonePlane => {
     const dx = recipe.to[0] - recipe.from[0];
@@ -164,8 +179,8 @@ function composeStone(frame: Frame, random: Random): Stone {
     return {
       normal,
       offset,
-      density: recipe.density * (1 + spread(random, 0.08)),
-      wetness: clamp01(recipe.wetness + spread(random, 0.05)),
+      density: recipe.density * (1 + spread(random, 0.08)) * mix(1, tramo.stonePigment, lift),
+      wetness: clamp01(recipe.wetness + spread(random, 0.05) + tramo.planeWetness * lift),
       bend: recipe.bend,
       warmth: recipe.warmth,
     };
@@ -177,7 +192,7 @@ function composeStone(frame: Frame, random: Random): Stone {
     bounds: boxAround(scenePoints, 0.04),
     outline,
     planes,
-    baseDensity: 0.2,
+    baseDensity: 0.2 * mix(1, tramo.stonePigment, lift),
     topLift: 0.3,
     occlusion: 0.3,
     roughness: 0.5,
@@ -196,7 +211,7 @@ function placeLobe(frame: Frame, recipe: LobeRecipe, random: Random, wobble: num
   };
 }
 
-function composePuddle(frame: Frame, progress: number, random: Random): Puddle {
+function composePuddle(frame: Frame, lift: number, random: Random): Puddle {
   const lobes = puddleLobes.map((recipe) => placeLobe(frame, recipe, random, 1));
   const islets = puddleIslets.map((recipe) => placeLobe(frame, recipe, random, 0.5));
   return {
@@ -204,11 +219,11 @@ function composePuddle(frame: Frame, progress: number, random: Random): Puddle {
     waterline: frame.stoneOrigin[1],
     lobes,
     islets,
-    shallowDensity: 0.34,
-    deepDensity: 0.46,
+    shallowDensity: 0.34 * mix(1, tramo.puddleShallow, lift),
+    deepDensity: 0.46 * mix(1, tramo.puddleDeep, lift),
     depthReach: 0.065,
     granulation: 0.55,
-    wetness: mix(0.3, 0.78, progress),
+    wetness: mix(tramo.puddleWetness[0], tramo.puddleWetness[1], lift),
     rim: 0.5,
     dryBrush: 1.1,
   };
@@ -232,11 +247,11 @@ function composeSky(frame: Frame, random: Random): Sky {
   };
 }
 
-function composeReflection(progress: number): Reflection {
+function composeReflection(lift: number): Reflection {
   return {
-    skyLoad: mix(1, 0.55, progress),
+    skyLoad: mix(1, tramo.skyLoad, lift),
     skyScale: 3.2,
-    stoneStrength: 0.36,
+    stoneStrength: 0.36 * mix(1, tramo.stoneReflection, lift),
     stoneSquash: 0.45,
     ripple: 0.008,
   };
@@ -276,8 +291,9 @@ export function composeActII(input: PaintInput): ActIIScene {
   const frame = frameFor(input.viewport, reserves);
   const random = createRandom(input.seed);
   const paper = composePaper(random);
-  const stone = composeStone(frame, random);
-  const puddle = composePuddle(frame, progress, random);
+  const lift = liftAt(progress);
+  const stone = composeStone(frame, lift, random);
+  const puddle = composePuddle(frame, lift, random);
   const sky = composeSky(frame, random);
   return {
     viewport: input.viewport,
@@ -289,7 +305,7 @@ export function composeActII(input: PaintInput): ActIIScene {
     stone,
     puddle,
     sky,
-    reflection: composeReflection(progress),
+    reflection: composeReflection(lift),
     reserves: expandReserves(reserves),
     noiseOffset: [random() * 100, random() * 100, random() * 100, random() * 100],
   };

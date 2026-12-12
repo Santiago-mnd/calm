@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { composeActII, describeViewport } from '../../src/lib/paint/composition';
 import { actProgress, createScrollTracker, type ScrollWindow } from '../../src/lib/scroll';
 import { FakeEventTarget, FakeFrames } from './support/fakes';
 
@@ -168,5 +169,83 @@ describe('createScrollTracker', () => {
     host.frames.flush();
     expect(seen).toEqual([]);
     expect(() => tracker.destroy()).not.toThrow();
+  });
+});
+
+describe('tramo del acto II con altura de viewport estable', () => {
+  const largeHeight = 900;
+  const smallHeight = 800;
+  const travel = 1.5 * smallHeight;
+  const sectionHeight = largeHeight + travel;
+
+  function trackerFor(scrollY: () => number, innerHeight: () => number) {
+    const host = new FakeWindow();
+    Object.defineProperty(host, 'innerHeight', { get: innerHeight });
+    const tracker = createScrollTracker(
+      { getBoundingClientRect: () => ({ top: -scrollY(), height: sectionHeight }) },
+      { window: host as unknown as ScrollWindow, mode: 'pinned', viewportHeight: () => largeHeight },
+    );
+    return { host, tracker };
+  }
+
+  it('la barra de direcciones que se encoge o crece no cambia el avance en la misma posición', () => {
+    const scrollY = 600;
+    let innerHeight = smallHeight;
+    const { tracker } = trackerFor(() => scrollY, () => innerHeight);
+    const expanded = tracker.progress();
+    innerHeight = largeHeight;
+    const collapsed = tracker.progress();
+    innerHeight = 640;
+    expect(collapsed).toBe(expanded);
+    expect(tracker.progress()).toBe(expanded);
+    expect(expanded).toBeCloseTo(600 / travel, 10);
+  });
+
+  it('el final del tramo se alcanza con la barra encogida y con la barra visible', () => {
+    const collapsedMax = sectionHeight - largeHeight;
+    const expandedMax = sectionHeight - smallHeight;
+    expect(collapsedMax).toBe(travel);
+    expect(expandedMax).toBeGreaterThan(travel);
+    const at = (scrollY: number) => actProgress({ top: -scrollY, height: sectionHeight }, largeHeight);
+    expect(at(0)).toBe(0);
+    expect(at(collapsedMax)).toBe(1);
+    expect(at(expandedMax)).toBe(1);
+    expect(at(-40)).toBe(0);
+  });
+
+  it('el avance sube y baja sin saltos al recorrer el tramo en los dos sentidos', () => {
+    const at = (scrollY: number) => actProgress({ top: -scrollY, height: sectionHeight }, largeHeight);
+    const positions = Array.from({ length: 25 }, (_, index) => index * (travel / 24));
+    const forward = positions.map(at);
+    const backward = [...positions].reverse().map(at).reverse();
+    expect(backward).toEqual(forward);
+    forward.slice(1).forEach((value, index) => expect(value).toBeGreaterThan(forward[index] ?? 1));
+  });
+
+  it('del scroll a la composición: la misma posición y la misma semilla dan la misma pintura', () => {
+    const viewport = describeViewport(1440, smallHeight);
+    const sceneAt = (scrollY: number) =>
+      composeActII({ seed: 20261211, viewport, progress: actProgress({ top: -scrollY, height: sectionHeight }, largeHeight) });
+    const path = [0, 300, 700, travel, 700, 300, 0];
+    const scenes = path.map(sceneAt);
+    expect(scenes[0]).toEqual(scenes[6]);
+    expect(scenes[1]).toEqual(scenes[5]);
+    expect(scenes[2]).toEqual(scenes[4]);
+    expect(scenes[0]).not.toEqual(scenes[3]);
+    expect(scenes[1]).not.toEqual(scenes[2]);
+  });
+
+  it('con un cambio de scroll avisa una sola vez por cuadro, aunque lleguen muchos eventos', () => {
+    let scrollY = 0;
+    const { host, tracker } = trackerFor(() => scrollY, () => smallHeight);
+    const seen: number[] = [];
+    tracker.subscribe((value) => seen.push(value));
+    for (const y of [100, 220, 340, 480]) {
+      scrollY = y;
+      host.dispatch('scroll');
+    }
+    expect(host.frames.requested).toBe(1);
+    host.frames.flush();
+    expect(seen).toEqual([480 / travel]);
   });
 });

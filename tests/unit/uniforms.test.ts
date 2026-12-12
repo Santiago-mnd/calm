@@ -30,3 +30,65 @@ describe('packScene', () => {
     });
   });
 });
+
+describe('packScene a lo largo del tramo', () => {
+  const at = (progress: number) => packScene(composeActII({ seed: 3, progress, viewport: describeViewport(1440, 900) }));
+  const start = at(0);
+  const middle = at(0.5);
+  const end = at(1);
+
+  it('la forma, el papel y los pigmentos viajan idénticos: se reconoce el mismo pigmento', () => {
+    const identity = [
+      'uUnit',
+      'uAspect',
+      'uNoiseOffset',
+      'uPaper',
+      'uPaperTooth',
+      'uPaperLight',
+      'uPigmentDeep',
+      'uPigmentLight',
+      'uPigmentWarm',
+      'uStoneFrame',
+      'uStoneBounds',
+      'uStoneOutline',
+      'uPuddleBounds',
+      'uPuddleLobes',
+      'uPuddleIslets',
+      'uSkyMasses',
+      'uSkyOffset',
+      'uReserves',
+      'uReserveCount',
+    ];
+    identity.forEach((name) => {
+      expect(end[name], name).toEqual(start[name]);
+      expect(middle[name], name).toEqual(start[name]);
+    });
+  });
+
+  it('cambian solo las densidades y la humedad', () => {
+    const changing = ['uStoneTone', 'uPuddleTone', 'uPuddleEdge', 'uReflection', 'uStonePlanes', 'uStonePlaneStyle'];
+    changing.forEach((name) => {
+      expect(middle[name], name).not.toEqual(start[name]);
+      expect(end[name], name).not.toEqual(middle[name]);
+    });
+    const unchanged = Object.keys(start).filter((name) => !changing.includes(name));
+    unchanged.forEach((name) => expect(end[name], name).toEqual(start[name]));
+  });
+
+  it('todos los valores siguen siendo números finitos en cualquier punto del tramo', () => {
+    [0, 0.01, 0.33, 0.5, 0.99, 1].forEach((progress) => {
+      Object.entries(at(progress)).forEach(([name, value]) => {
+        const values = typeof value === 'number' ? [value] : Array.from(value);
+        expect(values.every(Number.isFinite), `${name} en ${progress}`).toBe(true);
+      });
+    });
+  });
+
+  it('las normales y los desplazamientos de los planos de la piedra no se mueven', () => {
+    const planes = (values: typeof start) => values.uStonePlanes as number[];
+    for (let index = 0; index < limits.stonePlanes; index += 1) {
+      const base = index * 4;
+      expect(planes(end).slice(base, base + 3)).toEqual(planes(start).slice(base, base + 3));
+    }
+  });
+});
