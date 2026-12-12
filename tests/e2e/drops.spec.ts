@@ -50,7 +50,14 @@ test('deslizar el dedo y soltarlo no crea gota', async ({ page }) => {
     await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 600, y }] });
   }
   await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+  let resting = -1;
+  while ((await page.evaluate(() => window.scrollY)) !== resting) {
+    resting = await page.evaluate(() => window.scrollY);
+    await page.waitForTimeout(400);
+  }
   expect(await drops(page)).toHaveLength(0);
+  await page.clock.runFor(400);
   await page.touchscreen.tap(600, 500);
   expect(await drops(page)).toHaveLength(1);
 });
