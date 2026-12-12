@@ -32,13 +32,13 @@ const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-
     data-ambient-toggle
     aria-expanded="false"
     aria-controls="ambient-panel"
-    class={`flex min-h-target min-w-target items-center text-control text-ink ${focusRing}`}>{copy.button}</button
+    class={`relative flex min-h-target min-w-target items-center text-control text-ink ${focusRing}`}>{copy.button}</button
   >
   <fieldset
     id="ambient-panel"
     data-ambient-panel
     hidden
-    class="m-0 flex min-w-0 flex-col border-0 p-0 opacity-0 transition-opacity duration-200 ease-calm motion-reduce:transition-none data-shown:opacity-100 short:flex-row short:gap-5"
+    class="-m-1 flex min-w-0 fit-panel flex-col overflow-y-auto overscroll-contain border-0 p-1 opacity-0 transition-opacity duration-200 ease-calm motion-reduce:transition-none data-shown:opacity-100 short:flex-row short:gap-5"
   >
     <legend class="sr-only">{copy.legend}</legend>
     {
@@ -65,7 +65,7 @@ const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-
             </span>
             <span data-ambient-status class="text-note text-ink-soft" />
           </span>
-          <span id={`ambient-${option.kind}-description`} class="text-note text-ink-soft">
+          <span id={`ambient-${option.kind}-description`} class="text-balance text-note text-ink-soft">
             {option.description}
           </span>
         </label>

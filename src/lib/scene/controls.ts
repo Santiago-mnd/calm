@@ -59,9 +59,15 @@ export function createSoundControl({ view, prefs, loadAudio, onAudio }: SoundOpt
         audio.toggle();
         return;
       }
+      view.setPressed(true);
+      view.setBusy(true);
       load().then(
         (loaded) => loaded.toggle(),
-        () => view.showUnavailable(true),
+        () => {
+          view.setBusy(false);
+          view.setPressed(false);
+          view.showUnavailable(true);
+        },
       );
     },
     intent() {
@@ -83,7 +89,9 @@ function bindSound(prefs: Prefs, loadAudio: SoundOptions['loadAudio'], onAudio: 
         else button.removeAttribute('aria-busy');
       },
       showUnavailable: (shown) => {
-        if (note) note.hidden = !shown;
+        if (!note) return;
+        const text = shown ? (note.dataset.text ?? '') : '';
+        if (note.textContent !== text) note.textContent = text;
       },
     },
     prefs,

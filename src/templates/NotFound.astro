@@ -10,7 +10,7 @@ const { copy } = Astro.props;
 ---
 
 <Brand name={copy.siteName} />
-<main class="flex min-h-svh flex-col justify-center px-edge-phone sm:px-edge">
+<main class="flex min-h-svh flex-col justify-center pl-safe-left-phone pr-safe-right-phone sm:pl-safe-left sm:pr-safe-right">
   <h2 class="text-act font-normal text-ink">{copy.notFound.heading}</h2>
   <p class="mt-2 max-w-copy text-act text-ink-soft">{copy.notFound.body}</p>
   <p class="mt-6">

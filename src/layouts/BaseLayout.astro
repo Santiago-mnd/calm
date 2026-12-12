@@ -60,7 +60,7 @@ const imageUrl = image ? new URL(image.src, site).href : undefined;
     {image && <meta name="twitter:image:alt" content={image.alt} />}
     <meta name="theme-color" content={palette.paper} />
     <Font cssVariable="--font-instrument-sans" preload />
-    <script is:inline>document.documentElement.dataset.scene = 'pending';</script>
+    <script is:inline>document.documentElement.dataset.scene = 'WebGL2RenderingContext' in window ? 'pending' : 'static';</script>
   </head>
   <body>
     <slot />

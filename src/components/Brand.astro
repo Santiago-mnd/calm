@@ -11,14 +11,12 @@ interface Props {
 const { name, ambient, soundUnavailable } = Astro.props;
 ---
 
-<header data-reserve class="fixed top-edge-phone left-edge-phone z-20 sm:top-edge sm:left-edge short:top-edge-short">
+<header data-reserve class="fixed top-safe-top-phone left-safe-left-phone z-20 sm:top-safe-top sm:left-safe-left short:top-safe-top-phone">
   <h1 class="text-brand-phone font-normal text-ink sm:text-brand">{name}</h1>
   {ambient && <AmbientPicker copy={ambient} />}
   {
     soundUnavailable && (
-      <p data-sound-note hidden class="mt-2 text-note text-ink-soft">
-        {soundUnavailable}
-      </p>
+      <p role="status" data-sound-note data-text={soundUnavailable} class="text-note text-ink-soft not-empty:mt-2" />
     )
   }
   {ambient && <div role="status" data-ambient-live class="sr-only" />}

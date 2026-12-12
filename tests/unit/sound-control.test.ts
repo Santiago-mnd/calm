@@ -78,6 +78,35 @@ describe('control de sonido', () => {
     expect(view.unavailable).toBe(false);
   });
 
+  it('desde el clic marca «cargando» y presionado, aunque el módulo siga en camino', async () => {
+    const audio = new FakeSound();
+    let arrive: (audio: SoundAudio) => void = () => undefined;
+    const { control, view } = setup(() => new Promise<SoundAudio>((resolve) => (arrive = resolve)));
+    control.click();
+    expect(view).toMatchObject({ pressed: true, busy: true, unavailable: false });
+    arrive(audio);
+    await flush();
+    expect(audio.toggles).toBe(1);
+    expect(view).toMatchObject({ pressed: true, busy: true });
+  });
+
+  it('si el módulo no carga, quita «cargando» y presionado y lo dice', async () => {
+    const { control, view } = setup(() => Promise.reject(new Error('sin red')));
+    control.click();
+    expect(view).toMatchObject({ pressed: true, busy: true });
+    await flush();
+    expect(view).toMatchObject({ pressed: false, busy: false, unavailable: true });
+  });
+
+  it('con el audio ya cargado, el clic no marca «cargando» por su cuenta', async () => {
+    const audio = new FakeSound();
+    const { control, view } = setup(() => Promise.resolve(audio));
+    control.intent();
+    await flush();
+    control.click();
+    expect(view).toMatchObject({ pressed: false, busy: false });
+  });
+
   it('si el módulo no carga, lo dice y deja reintentar', async () => {
     const audio = new FakeSound();
     let attempts = 0;

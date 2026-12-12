@@ -32,7 +32,14 @@
 
   --spacing-edge: 2.75rem;
   --spacing-edge-phone: 1.25rem;
-  --spacing-edge-short: 1.25rem;
+  --spacing-safe-top: max(var(--spacing-edge), env(safe-area-inset-top, 0px));
+  --spacing-safe-bottom: max(var(--spacing-edge), env(safe-area-inset-bottom, 0px));
+  --spacing-safe-left: max(var(--spacing-edge), env(safe-area-inset-left, 0px));
+  --spacing-safe-right: max(var(--spacing-edge), env(safe-area-inset-right, 0px));
+  --spacing-safe-top-phone: max(var(--spacing-edge-phone), env(safe-area-inset-top, 0px));
+  --spacing-safe-bottom-phone: max(var(--spacing-edge-phone), env(safe-area-inset-bottom, 0px));
+  --spacing-safe-left-phone: max(var(--spacing-edge-phone), env(safe-area-inset-left, 0px));
+  --spacing-safe-right-phone: max(var(--spacing-edge-phone), env(safe-area-inset-right, 0px));
   --spacing-target: 2.75rem;
   --spacing-rule: 8rem;
   --spacing-copy-top: 7.5rem;
@@ -52,5 +59,18 @@
   body {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    touch-action: manipulation;
+  }
+}
+
+@utility fit-panel {
+  max-height: calc(100svh - 10.25rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+
+  @media (width >= 40rem) {
+    max-height: calc(100svh - 18.875rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (width >= 40rem) and (height <= 30rem) {
+    max-height: calc(100svh - 15.875rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
   }
 }

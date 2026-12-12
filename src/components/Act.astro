@@ -33,7 +33,7 @@ const { id, heading, description, posterAlt, posters } = Astro.props;
       />
     </picture>
     <div
-      class="absolute top-copy-top left-edge-phone z-20 max-w-copy pr-edge-phone sm:left-edge scene-active:sr-only"
+      class="absolute top-copy-top left-safe-left-phone z-20 max-w-copy pr-safe-right-phone sm:left-safe-left scene-active:sr-only"
     >
       <h2 id={id} class="text-act font-normal text-ink">{heading}</h2>
       <p class="mt-2 text-act text-ink">{description}</p>
