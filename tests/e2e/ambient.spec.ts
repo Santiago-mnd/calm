@@ -141,8 +141,10 @@ test('la grabación no se descarga con el sonido apagado ni con el generado', as
 
 test('abrir y cerrar el panel no cambia la pintura lejos del bloque', async ({ page }) => {
   await openLive(page);
-  await turnOn(page);
   await page.getByRole('button', { name: 'Pausa' }).click();
+  await expect(page.getByRole('button', { name: 'Pausa' })).toHaveAttribute('aria-pressed', 'true');
+  await turnOn(page);
+  await toggle(page).click();
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
   await page.waitForTimeout(3500);
   const header = page.locator('header[data-reserve]');
