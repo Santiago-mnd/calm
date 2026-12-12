@@ -20,8 +20,6 @@ export interface ScrollWindow {
   readonly innerHeight: number;
   addEventListener(type: 'scroll' | 'resize', listener: () => void, options: { readonly passive: boolean }): void;
   removeEventListener(type: 'scroll' | 'resize', listener: () => void): void;
-  requestAnimationFrame(callback: () => void): number;
-  cancelAnimationFrame(handle: number): void;
 }
 
 export interface ScrollTrackerOptions {
@@ -49,7 +47,6 @@ export function createScrollTracker(target: ScrollTarget, options: ScrollTracker
   const mode = options.mode ?? 'pinned';
   const measureViewport = options.viewportHeight ?? (() => host.innerHeight);
   const listeners = new Set<(progress: number) => void>();
-  let frame: number | null = null;
   let destroyed = false;
 
   function read(): number {
@@ -59,7 +56,6 @@ export function createScrollTracker(target: ScrollTarget, options: ScrollTracker
   let last = read();
 
   function flush(): void {
-    frame = null;
     if (destroyed) return;
     const next = read();
     if (next === last) return;
@@ -67,13 +63,8 @@ export function createScrollTracker(target: ScrollTarget, options: ScrollTracker
     for (const listener of [...listeners]) listener(next);
   }
 
-  function schedule(): void {
-    if (destroyed || frame !== null) return;
-    frame = host.requestAnimationFrame(flush);
-  }
-
-  host.addEventListener('scroll', schedule, { passive: true });
-  host.addEventListener('resize', schedule, { passive: true });
+  host.addEventListener('scroll', flush, { passive: true });
+  host.addEventListener('resize', flush, { passive: true });
 
   return {
     progress: read,
@@ -83,14 +74,12 @@ export function createScrollTracker(target: ScrollTarget, options: ScrollTracker
         listeners.delete(listener);
       };
     },
-    refresh: schedule,
+    refresh: flush,
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      host.removeEventListener('scroll', schedule);
-      host.removeEventListener('resize', schedule);
-      if (frame !== null) host.cancelAnimationFrame(frame);
-      frame = null;
+      host.removeEventListener('scroll', flush);
+      host.removeEventListener('resize', flush);
       listeners.clear();
     },
   };

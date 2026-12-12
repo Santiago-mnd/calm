@@ -63,13 +63,15 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 | `pnpm check` | `astro check` y `tsc --noEmit` |
 | `pnpm build` | Build estático en `dist/` |
 | `pnpm test` | Vitest (`lib/paint`, uniforms y frontera de OGL) |
-| `pnpm test:e2e` | Playwright con Chromium y SwiftShader |
+| `pnpm test:e2e` | Playwright con Chromium y SwiftShader. Su servidor vive 1800 s y sirve `dist/`, o el directorio de `CALM_DIST` |
 | `timeout 600 pnpm preview` | Sirve `dist/` con `scripts/serve.ts`. No se usa `astro preview`: en 7.5.1 se manda solo a segundo plano y escapa del `timeout` |
 | `node scripts/capture.ts <url> <dir>` | Capturas del renderer real en escritorio y teléfono |
 | `node scripts/posters.ts <url> public/posters` | Pósters desde el renderer real |
 | `node scripts/measure.ts <url>` | Llamadas de dibujo, pasadas, destinos de render, texturas y cuadros |
+| `node scripts/measure.ts <url> scroll` | Mide solo el scroll del tramo reversible: dibujos por cambio y reposo |
+| `node scripts/tramo.ts <url> <dir> [layout]` | Capturas del tramo reversible (arriba, mitad, final, mitad de vuelta y arriba otra vez) y diferencias entre ellas, en los tres tamaños. `layout` limita a los nombres indicados, separados por coma (`escritorio-1440x900`, `vertical-390x844`, `horizontal-844x390`) |
 
-Los tres scripts piden el build servido. WebGL sin GPU usa los argumentos de SwiftShader de `scripts/browser.ts`; un Chromium a la vez.
+Los scripts de captura y medición piden el build servido. WebGL sin GPU usa los argumentos de SwiftShader de `scripts/browser.ts`; un Chromium a la vez.
 
 ## Trampas conocidas de OGL 1.0.11
 

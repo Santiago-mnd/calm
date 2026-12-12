@@ -14,7 +14,7 @@ export default defineConfig({
     launchOptions: { args: webglArgs },
   },
   webServer: {
-    command: `timeout --foreground 600 node scripts/serve.ts ${port}`,
+    command: `timeout --foreground 1800 node scripts/serve.ts ${port}`,
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,
   },

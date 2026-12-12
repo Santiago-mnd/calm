@@ -6,6 +6,7 @@ import {
   highestQualityLevel,
   lowestQualityLevel,
   qualityLevels,
+  qualityFromSearch,
   qualityText,
   type Quality,
   type QualityTuning,
@@ -61,8 +62,23 @@ describe('niveles', () => {
     expect(effectiveDpr(lowestQualityLevel, 1)).toBeGreaterThanOrEqual(0.5);
   });
 
-  it('describe el nivel en texto para el medidor', () => {
+  it('describe el nivel en texto para el medidor, con su marca de nivel fijo', () => {
     expect(qualityText(qualityLevels[1])).toBe('1 (media)');
+    expect(qualityText(qualityLevels[3], true)).toBe('3 (mínima, fija)');
+  });
+});
+
+describe('qualityFromSearch', () => {
+  it('lee un nivel de 0 a 3 del parámetro quality', () => {
+    expect(qualityFromSearch('?perf&quality=0')).toBe(0);
+    expect(qualityFromSearch('?perf&quality=3')).toBe(3);
+    expect(qualityFromSearch('?quality=2&perf')).toBe(2);
+  });
+
+  it('ignora lo que no sea un nivel válido', () => {
+    for (const search of ['', '?perf', '?perf&quality=', '?perf&quality=4', '?perf&quality=-1', '?perf&quality=1.5', '?perf&quality=alta', '?perf&quality=03']) {
+      expect(qualityFromSearch(search)).toBeNull();
+    }
   });
 });
 

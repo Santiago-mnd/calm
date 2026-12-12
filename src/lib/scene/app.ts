@@ -16,19 +16,26 @@ async function loadAudio(): Promise<SoundAudio> {
   return createAudio();
 }
 
-async function loadInstruments(instruments: Instruments, perfRequested: boolean, onReady: () => void): Promise<void> {
-  const { createQuality, effectiveDpr, qualityText } = await import('./quality');
+async function loadInstruments(
+  instruments: Instruments,
+  search: string,
+  onReady: (qualityLocked: boolean) => void,
+): Promise<void> {
+  const { createQuality, effectiveDpr, qualityFromSearch, qualityText } = await import('./quality');
   const quality = createQuality();
   instruments.quality = quality;
   instruments.dpr = (baseDpr) => effectiveDpr(quality.level(), baseDpr);
-  if (!perfRequested) return;
+  if (!new URLSearchParams(search).has('perf')) return;
+  const lockedAt = qualityFromSearch(search);
+  if (lockedAt !== null) quality.lock(lockedAt);
   const [{ createPerf }, { mountPerfPanel }] = await Promise.all([import('../perf'), import('../perf-panel')]);
   const perf = createPerf();
-  perf.setInfo('quality', qualityText(quality.level()));
-  quality.subscribe((level) => perf.setInfo('quality', qualityText(level)));
+  const describe = (): string => qualityText(quality.level(), quality.isLocked());
+  perf.setInfo('quality', describe());
+  quality.subscribe(() => perf.setInfo('quality', describe()));
   mountPerfPanel(perf);
   instruments.perf = perf;
-  onReady();
+  onReady(lockedAt !== null);
 }
 
 export function start({ stage, canvas, tramo, setScene }: AppOptions): void {
@@ -46,6 +53,8 @@ export function start({ stage, canvas, tramo, setScene }: AppOptions): void {
       if (dropShouldSound(prefs.getState())) audio.drop(event);
     });
   });
-  const perfRequested = new URLSearchParams(location.search).has('perf');
-  loadInstruments(instruments, perfRequested, () => mounted.reportInstruments()).catch(() => undefined);
+  loadInstruments(instruments, location.search, (qualityLocked) => {
+    if (qualityLocked) mounted.remeasure();
+    mounted.reportInstruments();
+  }).catch(() => undefined);
 }

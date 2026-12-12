@@ -75,25 +75,21 @@ describe('createScrollTracker', () => {
     expect(host.optionsOf('resize')).toEqual({ passive: true });
   });
 
-  it('agrupa por cuadro: muchos eventos de scroll son un solo aviso con la última posición', () => {
+  it('avisa en el momento del evento y nunca pide un cuadro propio', () => {
     const { host, box, seen } = setup();
     for (const top of [-100, -200, -300, -400, -500]) {
       box.top = top;
       host.dispatch('scroll');
     }
-    expect(host.frames.requested).toBe(1);
-    expect(seen).toEqual([]);
-    host.frames.flush();
-    expect(seen).toEqual([500 / 1200]);
+    expect(host.frames.requested).toBe(0);
+    expect(seen).toEqual([100 / 1200, 200 / 1200, 300 / 1200, 400 / 1200, 500 / 1200]);
   });
 
   it('no avisa si la posición no cambió el progreso', () => {
     const { host, box, seen } = setup();
     box.top = -100;
     host.dispatch('scroll');
-    host.frames.flush();
     host.dispatch('scroll');
-    host.frames.flush();
     expect(seen).toHaveLength(1);
   });
 
@@ -103,7 +99,6 @@ describe('createScrollTracker', () => {
     expect(tracker.progress()).toBe(actProgress({ top: -300, height: 2000 }, 800));
     box.top = -1200;
     host.dispatch('scroll');
-    host.frames.flush();
     expect(tracker.progress()).toBe(1);
   });
 
@@ -112,7 +107,6 @@ describe('createScrollTracker', () => {
     const visit = (top: number) => {
       box.top = top;
       host.dispatch('scroll');
-      host.frames.flush();
     };
     visit(-400);
     visit(-1000);
@@ -125,20 +119,17 @@ describe('createScrollTracker', () => {
     const { host, box, seen } = setup();
     box.top = -600;
     host.dispatch('scroll');
-    host.frames.flush();
     box.height = 1400;
     host.dispatch('resize');
-    host.frames.flush();
     expect(seen).toEqual([0.5, 1]);
   });
 
-  it('refresh pide un cuadro aunque no haya scroll', () => {
+  it('refresh recalcula al momento aunque no haya scroll y no repite el aviso', () => {
     const { host, tracker, box, seen } = setup();
     box.top = -600;
     tracker.refresh();
     tracker.refresh();
-    expect(host.frames.requested).toBe(1);
-    host.frames.flush();
+    expect(host.frames.requested).toBe(0);
     expect(seen).toEqual([0.5]);
   });
 
@@ -146,7 +137,6 @@ describe('createScrollTracker', () => {
     const { host, box, seen, tracker } = setup({ height: 800 });
     box.top = -400;
     host.dispatch('scroll');
-    host.frames.flush();
     expect(tracker.progress()).toBe(0);
     expect(seen).toEqual([]);
   });
@@ -159,14 +149,13 @@ describe('createScrollTracker', () => {
     expect(tracker.progress()).toBe(1);
   });
 
-  it('al destruir quita escuchas, cancela el cuadro pendiente y no avisa más', () => {
+  it('al destruir quita las escuchas y no avisa más', () => {
     const { host, box, tracker, seen } = setup();
-    box.top = -600;
-    host.dispatch('scroll');
     tracker.destroy();
     expect(host.listenerCount()).toBe(0);
-    expect(host.frames.cancelled).toBe(1);
-    host.frames.flush();
+    box.top = -600;
+    host.dispatch('scroll');
+    tracker.refresh();
     expect(seen).toEqual([]);
     expect(() => tracker.destroy()).not.toThrow();
   });
@@ -235,7 +224,7 @@ describe('tramo del acto II con altura de viewport estable', () => {
     expect(scenes[1]).not.toEqual(scenes[2]);
   });
 
-  it('con un cambio de scroll avisa una sola vez por cuadro, aunque lleguen muchos eventos', () => {
+  it('cada evento que cambia el avance avisa una vez, con la posición de ese momento y sin pedir cuadros', () => {
     let scrollY = 0;
     const { host, tracker } = trackerFor(() => scrollY, () => smallHeight);
     const seen: number[] = [];
@@ -244,8 +233,8 @@ describe('tramo del acto II con altura de viewport estable', () => {
       scrollY = y;
       host.dispatch('scroll');
     }
-    expect(host.frames.requested).toBe(1);
-    host.frames.flush();
-    expect(seen).toEqual([480 / travel]);
+    host.dispatch('scroll');
+    expect(host.frames.requested).toBe(0);
+    expect(seen).toEqual([100 / travel, 220 / travel, 340 / travel, 480 / travel]);
   });
 });

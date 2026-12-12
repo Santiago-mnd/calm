@@ -233,15 +233,29 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     requestStill();
   }
 
-  function scheduleAmbient(): void {
+  function ambientRuns(): boolean {
+    return !destroyed && view.isActive() && canSpawnAutonomousDrop(prefs.getState());
+  }
+
+  function disarmAmbient(): void {
+    window.clearTimeout(ambientTimer);
+    ambientTimer = 0;
+  }
+
+  function armAmbient(): void {
+    if (ambientTimer !== 0 || !ambientRuns()) return;
     ambientTimer = window.setTimeout(() => {
-      if (destroyed) return;
-      if (scene && view.isActive() && canSpawnAutonomousDrop(prefs.getState())) {
-        spawn(ambientDrop(scene, paintSeed, ambientIndex, performance.now()), 'expanding');
-      }
+      ambientTimer = 0;
+      if (!ambientRuns()) return;
+      if (scene) spawn(ambientDrop(scene, paintSeed, ambientIndex, performance.now()), 'expanding');
       ambientIndex += 1;
-      scheduleAmbient();
+      armAmbient();
     }, ambientDelayMs(paintSeed, ambientIndex));
+  }
+
+  function syncAmbient(): void {
+    if (ambientRuns()) armAmbient();
+    else disarmAmbient();
   }
 
   const input = createInput({
@@ -260,6 +274,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
 
   const unsubscribePrefs = prefs.subscribe((state, previous) => {
     if (state.reducedMotion === previous.reducedMotion && state.paused === previous.paused) return;
+    syncAmbient();
     const frozen = isMotionFrozen(state);
     const wasFrozen = isMotionFrozen(previous);
     if (state.reducedMotion && !previous.reducedMotion) drops = withoutExpanding(drops);
@@ -274,6 +289,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
   });
 
   const unsubscribeView = view.subscribe(() => {
+    syncAmbient();
     if (view.isActive()) requestStill();
     else goIdle();
   });
@@ -294,7 +310,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
   window.addEventListener('resize', onResize);
   window.addEventListener('pageshow', onPageShow);
 
-  scheduleAmbient();
+  syncAmbient();
   requestStill();
 
   return {
@@ -314,7 +330,7 @@ export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setS
     },
     destroy() {
       destroyed = true;
-      window.clearTimeout(ambientTimer);
+      disarmAmbient();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pageshow', onPageShow);
       reserveObserver?.disconnect();

@@ -175,7 +175,7 @@ Tipo `scrolly` de `web-3d-assets`. En el teléfono manda la fluidez, así que lo
 ### Cómo se mide en dispositivos físicos
 
 1. **Medidor `?perf`.** Cuenta los cuadros que de verdad se dibujan, no las llamadas a `requestAnimationFrame`. Registra el modelo del dispositivo (lo escribe el owner), el sistema, el navegador, el DPR, la resolución interna y la de cada pasada, y el nivel de calidad. Da p50, p95, fps, caídas agrupadas (tres o más cuadros seguidos sobre 22 ms, **propuesta**) y el tiempo del póster al primer cuadro vivo. Tiene un botón para copiar el resultado y no manda nada a ningún lado.
-2. **Protocolo.** Tres ventanas de 20 s: en reposo, con scroll y con toques. Después, un recorrido continuo largo para detectar calentamiento, y la misma prueba en el nivel de calidad más bajo. El diagnóstico se hace con el Web Inspector remoto desde la Mac, y la medición final, con el inspector cerrado.
+2. **Protocolo.** Tres ventanas de 20 s: en reposo, con scroll y con toques. Después, un recorrido continuo largo para detectar calentamiento, y la misma prueba en el nivel de calidad más bajo. Para fijarlo se abre `?perf&quality=3` (de 0, el más alto, a 3, el más bajo); el medidor lo marca como «fija» y la calidad deja de adaptarse sola. El diagnóstico se hace con el Web Inspector remoto desde la Mac, y la medición final, con el inspector cerrado.
 3. **Teléfono del owner.** Abre la vista previa por Tailscale y pega el resultado.
 4. **Mac.** `gpu.ts` de `style-distill`, con la Mac encendida y el permiso del owner.
 5. **Pesos y conteos** en el VPS, con `scripts/measure.ts`. Los fps del VPS no valen.

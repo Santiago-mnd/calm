@@ -65,8 +65,13 @@ export function effectiveDpr(level: QualityLevel, baseDpr: number): number {
   return Math.min(baseDpr, level.dprCap) * level.resolutionScale;
 }
 
-export function qualityText(level: QualityLevel): string {
-  return `${level.index} (${level.label})`;
+export function qualityText(level: QualityLevel, locked = false): string {
+  return locked ? `${level.index} (${level.label}, fija)` : `${level.index} (${level.label})`;
+}
+
+export function qualityFromSearch(search: string): number | null {
+  const raw = new URLSearchParams(search).get('quality');
+  return raw !== null && /^[0-3]$/.test(raw) ? Number(raw) : null;
 }
 
 function levelAt(index: number): QualityLevel {
