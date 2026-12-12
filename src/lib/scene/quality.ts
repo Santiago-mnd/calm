@@ -1,4 +1,4 @@
-import { maxFrameGapMs, slowFrameMs } from '../perf';
+import { maxFrameGapMs, percentile, slowFrameMs } from '../perf';
 
 export interface QualityLevel {
   readonly index: number;
@@ -30,6 +30,8 @@ export interface QualityTuning {
   readonly retryFrames: number;
   readonly maxRetryFactor: number;
   readonly cadenceGain: number;
+  readonly reprobeGain: number;
+  readonly reprobeBlocks: number;
 }
 
 export const defaultQualityTuning: QualityTuning = {
@@ -44,6 +46,8 @@ export const defaultQualityTuning: QualityTuning = {
   retryFrames: 1800,
   maxRetryFactor: 8,
   cadenceGain: 0.1,
+  reprobeGain: 0.25,
+  reprobeBlocks: 3,
 };
 
 export interface QualityOptions {
@@ -76,10 +80,30 @@ export function qualityFromSearch(search: string): number | null {
   return raw !== null && /^[0-3]$/.test(raw) ? Number(raw) : null;
 }
 
-function medianOf(values: readonly number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor((sorted.length - 1) / 2)] ?? 0;
+interface BlockStats {
+  readonly median: number;
+  readonly p90: number;
+  readonly slowShare: number;
+}
+
+function statsOf(times: readonly number[], slowCount: number): BlockStats {
+  if (times.length === 0) return { median: 0, p90: 0, slowShare: 0 };
+  const sorted = [...times].sort((a, b) => a - b);
+  return {
+    median: sorted[Math.floor((sorted.length - 1) / 2)] ?? 0,
+    p90: percentile(sorted, 90),
+    slowShare: slowCount / times.length,
+  };
+}
+
+function improved(next: BlockStats, before: BlockStats, gain: number): boolean {
+  const keep = 1 - gain;
+  return next.median <= before.median * keep || next.p90 <= before.p90 * keep || next.slowShare <= before.slowShare * keep;
+}
+
+function worsened(next: BlockStats, before: BlockStats, gain: number): boolean {
+  const grow = 1 + gain;
+  return next.median >= before.median * grow || next.p90 >= before.p90 * grow || next.slowShare >= before.slowShare * grow;
 }
 
 function levelAt(index: number): QualityLevel {
@@ -104,8 +128,10 @@ export function createQuality(options: QualityOptions = {}): Quality {
   let lastChange: 'up' | 'down' | null = null;
   let failedUpgrades = 0;
   let upBlocked = 0;
-  let cadenceBefore: number | null = null;
+  let cadenceBefore: BlockStats | null = null;
   let cadenceLimited = false;
+  let limitedAt: BlockStats | null = null;
+  let worseBlocks = 0;
 
   function resetBlocks(): void {
     downSeen = 0;
@@ -124,15 +150,19 @@ export function createQuality(options: QualityOptions = {}): Quality {
     sinceChange = 0;
     settle = tuning.settleFrames;
     resetBlocks();
-    if (direction === 'up') {
-      cadenceBefore = null;
-      cadenceLimited = false;
-    }
+    if (direction === 'up') releaseLimit();
     for (const listener of [...listeners]) listener(next, previous);
   }
 
-  function degrade(blockMs: number): void {
-    cadenceBefore = blockMs;
+  function releaseLimit(): void {
+    cadenceBefore = null;
+    cadenceLimited = false;
+    limitedAt = null;
+    worseBlocks = 0;
+  }
+
+  function degrade(block: BlockStats): void {
+    cadenceBefore = block;
     if (lastChange === 'up' && sinceChange < tuning.probationFrames) {
       failedUpgrades += 1;
       upBlocked = tuning.retryFrames * Math.min(2 ** (failedUpgrades - 1), tuning.maxRetryFactor);
@@ -156,18 +186,24 @@ export function createQuality(options: QualityOptions = {}): Quality {
     upSeen += 1;
     if (frameMs > tuning.upMs) upSlow += 1;
     if (downSeen >= tuning.downWindow) {
-      const slow = downSlow / downSeen > tuning.downShare;
-      const blockMs = medianOf(downTimes);
+      const block = statsOf(downTimes, downSlow);
+      const slow = block.slowShare > tuning.downShare;
       const reference = cadenceBefore;
       cadenceBefore = null;
       downSeen = 0;
       downSlow = 0;
       downTimes = [];
+      if (cadenceLimited && limitedAt !== null) {
+        worseBlocks = slow && worsened(block, limitedAt, tuning.reprobeGain) ? worseBlocks + 1 : 0;
+        if (worseBlocks >= tuning.reprobeBlocks) releaseLimit();
+      }
       if (slow && current.index < lastIndex && !cadenceLimited) {
-        if (reference !== null && blockMs > reference * (1 - tuning.cadenceGain)) {
+        if (reference !== null && !improved(block, reference, tuning.cadenceGain)) {
           cadenceLimited = true;
+          limitedAt = block;
+          worseBlocks = 0;
         } else {
-          degrade(blockMs);
+          degrade(block);
           return;
         }
       }
@@ -205,8 +241,7 @@ export function createQuality(options: QualityOptions = {}): Quality {
         lockedAt = null;
         settle = tuning.settleFrames;
         resetBlocks();
-        cadenceBefore = null;
-        cadenceLimited = false;
+        releaseLimit();
         return;
       }
       lockedAt = levelAt(index).index;

@@ -512,4 +512,112 @@ describe('cadencia limitada', () => {
     expect(changes).toHaveLength(3);
     expect(changes[2]).toEqual([0, 1]);
   });
+  it('si la mediana no cambia pero la cola mejora, el descenso sirvió y sigue bajando', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    mixed(quality, 30, 12, 50);
+    expect(changes).toEqual([[0, 1]]);
+    settle(quality);
+    mixed(quality, 30, 8, 50);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('si ni la mediana ni la cola mejoran, marca el límite aunque la mayoría de los cuadros sea de 16.7 ms', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    mixed(quality, 30, 12, 50);
+    settle(quality);
+    mixed(quality, 30, 12, 50);
+    settle(quality);
+    mixed(quality, 300, 12, 50);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('el teléfono que se calienta: con el límite puesto, tres bloques lentos y peores seguidos permiten bajar', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 30);
+    settle(quality);
+    feed(quality, 30, 30);
+    feed(quality, 60, 30);
+    expect(changes).toEqual([[0, 1]]);
+    feed(quality, 60, 45);
+    expect(changes).toEqual([[0, 1]]);
+    feed(quality, 30, 45);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('un bloque tranquilo entre los peores reinicia la cuenta', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 30);
+    settle(quality);
+    feed(quality, 30, 30);
+    feed(quality, 60, 45);
+    feed(quality, 30, fast);
+    feed(quality, 60, 45);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('un empeoramiento menor al 25 % no levanta el límite por mucho que dure', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 30);
+    settle(quality);
+    feed(quality, 30, 30);
+    feed(quality, 600, 36);
+    expect(changes).toEqual([[0, 1]]);
+  });
+
+  it('un empeoramiento solo de la cola también levanta el límite', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    mixed(quality, 30, 10, 30);
+    settle(quality);
+    mixed(quality, 30, 10, 30);
+    expect(changes).toEqual([[0, 1]]);
+    for (let block = 0; block < 3; block += 1) mixed(quality, 30, 10, 60);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
+
+  it('al levantar el límite baja un solo nivel y, si no sirve, vuelve a limitar', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 30);
+    settle(quality);
+    feed(quality, 30, 30);
+    feed(quality, 90, 45);
+    expect(changes).toHaveLength(2);
+    settle(quality);
+    feed(quality, 30, 45);
+    feed(quality, 600, 45);
+    expect(changes).toHaveLength(2);
+    expect(quality.level().index).toBe(2);
+  });
+
+  it('soltar el nivel fijo borra el límite y su cuenta', () => {
+    const { quality, changes } = make();
+    settle(quality);
+    feed(quality, 30, 30);
+    settle(quality);
+    feed(quality, 30, 30);
+    feed(quality, 60, 45);
+    quality.lock(1);
+    quality.lock(null);
+    settle(quality);
+    feed(quality, 30, 45);
+    expect(changes).toEqual([
+      [0, 1],
+      [1, 2],
+    ]);
+  });
 });
