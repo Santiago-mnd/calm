@@ -22,10 +22,10 @@ const { copy } = Astro.props;
     posters={actIIPosters}
   />
 </main>
-<div data-stage class="pointer-events-none fixed inset-0 z-10">
+<div data-stage class="pointer-events-none fixed inset-x-0 top-0 z-10 h-svh">
   <canvas
     aria-hidden="true"
-    class="block h-full w-full opacity-0 transition-opacity duration-500 ease-calm scene-live:opacity-100 motion-reduce:transition-none"
+    class="absolute top-0 left-0 block h-lvh w-full opacity-0 transition-opacity duration-500 ease-calm scene-live:opacity-100 motion-reduce:transition-none"
   ></canvas>
 </div>
 <Controls

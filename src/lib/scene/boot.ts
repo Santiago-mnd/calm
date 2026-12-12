@@ -11,7 +11,8 @@ export function boot(): void {
     setScene('static');
     return;
   }
+  const tramo = document.querySelector<HTMLElement>('[data-tramo]');
   import('./app')
-    .then(({ start }) => start({ stage, canvas, setScene }))
+    .then(({ start }) => start({ stage, canvas, tramo, setScene }))
     .catch(() => setScene('static'));
 }

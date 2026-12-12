@@ -36,6 +36,7 @@
   --spacing-target: 2.75rem;
   --spacing-rule: 8rem;
   --spacing-copy-top: 7.5rem;
+  --spacing-tramo: calc(100lvh + 1.5 * 100svh);
 
   --container-copy: 30ch;
 

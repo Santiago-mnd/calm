@@ -12,6 +12,7 @@ import {
   type PrefsState,
 } from '../prefs';
 import { createRunGate } from '../run-gate';
+import { createScrollTracker } from '../scroll';
 import { createContextGuard, type ContextTarget } from './gl/context';
 import { createPainter, type Painter } from './gl/painter';
 import { createInput } from './input';
@@ -42,6 +43,7 @@ export type PosterState = 'pending' | 'live';
 export interface MountOptions {
   readonly stage: HTMLElement;
   readonly canvas: HTMLCanvasElement;
+  readonly tramo: Element | null;
   readonly reserves: readonly Element[];
   readonly prefs: Prefs;
   readonly instruments: Instruments;
@@ -66,7 +68,7 @@ function ignoresTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function mount({ stage, canvas, reserves, prefs, instruments, setScene }: MountOptions): Mounted | null {
+export function mount({ stage, canvas, tramo, reserves, prefs, instruments, setScene }: MountOptions): Mounted | null {
   const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
   const view = createRunGate(canvas, { prefs: viewOnly });
 
@@ -75,6 +77,8 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
   let preparedFor: Painter | null = null;
   let sceneWidth = 0;
   let sceneHeight = 0;
+  let sceneCanvasHeight = 0;
+  let sceneProgress = stillProgress;
   let sceneDpr = 0;
   let reservesDirty = false;
   let stillPending = true;
@@ -104,6 +108,14 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
     instruments.quality?.interrupt();
   }
 
+  const scroll = tramo
+    ? createScrollTracker(tramo, { mode: 'pinned', viewportHeight: () => canvas.getBoundingClientRect().height })
+    : null;
+
+  function currentProgress(): number {
+    return scroll ? scroll.progress() : stillProgress;
+  }
+
   function currentDpr(): number {
     const base = cappedDpr(window.devicePixelRatio, coarsePointer);
     return instruments.dpr ? instruments.dpr(base) : base;
@@ -113,19 +125,28 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
     const width = stage.clientWidth;
     const height = stage.clientHeight;
     if (width === 0 || height === 0) return false;
+    const canvasHeight = canvas.clientHeight > 0 ? canvas.clientHeight : height;
     const dpr = currentDpr();
-    const resized = preparedFor !== painter || width !== sceneWidth || height !== sceneHeight || dpr !== sceneDpr;
-    if (!resized && !reservesDirty && scene) return true;
+    const progress = currentProgress();
+    const resized =
+      preparedFor !== painter ||
+      width !== sceneWidth ||
+      height !== sceneHeight ||
+      canvasHeight !== sceneCanvasHeight ||
+      dpr !== sceneDpr;
+    if (!resized && !reservesDirty && scene && progress === sceneProgress) return true;
     if (resized) {
-      painter.resize(width, height, dpr);
+      painter.resize(width, canvasHeight, dpr);
       preparedFor = painter;
       sceneWidth = width;
       sceneHeight = height;
+      sceneCanvasHeight = canvasHeight;
       sceneDpr = dpr;
     }
+    sceneProgress = progress;
     scene = composeActII({
       seed: paintSeed,
-      progress: stillProgress,
+      progress,
       viewport: describeViewport(width, height),
       reserves: reserves.map(rectOf),
     });
@@ -200,6 +221,7 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
   });
 
   if (!guard.attach()) {
+    scroll?.destroy();
     view.destroy();
     loop.destroy();
     return null;
@@ -265,6 +287,8 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
         });
   for (const reserve of reserves) reserveObserver?.observe(reserve);
 
+  const unsubscribeScroll = scroll ? scroll.subscribe(() => requestStill()) : null;
+
   const onResize = (): void => requestStill();
   const onPageShow = (): void => requestStill();
   window.addEventListener('resize', onResize);
@@ -296,6 +320,8 @@ export function mount({ stage, canvas, reserves, prefs, instruments, setScene }:
       reserveObserver?.disconnect();
       unsubscribePrefs();
       unsubscribeView();
+      unsubscribeScroll?.();
+      scroll?.destroy();
       input.destroy();
       view.destroy();
       loop.destroy();

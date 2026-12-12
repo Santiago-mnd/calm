@@ -7,6 +7,7 @@ export type SceneState = PosterState | 'static';
 export interface AppOptions {
   readonly stage: HTMLElement;
   readonly canvas: HTMLCanvasElement;
+  readonly tramo: HTMLElement | null;
   readonly setScene: (state: SceneState) => void;
 }
 
@@ -30,11 +31,11 @@ async function loadInstruments(instruments: Instruments, perfRequested: boolean,
   onReady();
 }
 
-export function start({ stage, canvas, setScene }: AppOptions): void {
+export function start({ stage, canvas, tramo, setScene }: AppOptions): void {
   const prefs = createPrefs();
   const instruments: Instruments = { quality: null, perf: null, dpr: null };
   const reserves = Array.from(document.querySelectorAll('[data-reserve]'));
-  const mounted = mount({ stage, canvas, reserves, prefs, instruments, setScene });
+  const mounted = mount({ stage, canvas, tramo, reserves, prefs, instruments, setScene });
   if (!mounted) {
     prefs.destroy();
     setScene('static');
