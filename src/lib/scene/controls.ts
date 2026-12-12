@@ -1,4 +1,4 @@
-import { primeContext, releasePrimedContext } from '../audio/context';
+import { primeContext, releasePrimedContext, takeEarlyIntent } from '../audio/context';
 import type { DropEvent } from '../paint/drops';
 import type { Prefs } from '../prefs';
 import { bindPicker, type AudioStateLike, type PickerAudio } from './ambient-picker';
@@ -117,6 +117,7 @@ function bindSound(prefs: Prefs, loadAudio: SoundOptions['loadAudio'], onAudio: 
   button.addEventListener('pointerenter', () => control.intent(), { once: true });
   button.addEventListener('pointerdown', () => control.intent(), { once: true });
   button.addEventListener('focus', () => control.intent(), { once: true });
+  if (takeEarlyIntent()) control.click();
 }
 
 function bindPause(prefs: Prefs): void {

@@ -46,10 +46,20 @@ export class FakeElement {
     return this.attributes.get(name) ?? null;
   }
 
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+
   addEventListener(type: string, listener: (event: object) => void): void {
     const list = this.listeners.get(type) ?? [];
     list.push(listener);
     this.listeners.set(type, list);
+  }
+
+  removeEventListener(type: string, listener: (event: object) => void): void {
+    const list = this.listeners.get(type) ?? [];
+    const index = list.indexOf(listener);
+    if (index >= 0) list.splice(index, 1);
   }
 
   dispatch(type: string, event: object = {}): void {

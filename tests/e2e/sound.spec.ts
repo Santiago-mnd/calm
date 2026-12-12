@@ -69,6 +69,28 @@ async function delayAudioChunk(page: Page, delayMs: number): Promise<AudioChunkP
   return probe;
 }
 
+async function delayAppChunk(page: Page, delayMs: number): Promise<AudioChunkProbe> {
+  const probe = { served: 0 };
+  await page.route('**/_astro/app.*.js', async (route) => {
+    probe.served += 1;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await route.continue();
+  });
+  return probe;
+}
+
+async function recordSceneAtClick(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const seen: Array<string | undefined> = [];
+    Object.assign(window, { __sceneAtClick: seen });
+    window.addEventListener('click', () => seen.push(document.documentElement.dataset.scene), true);
+  });
+}
+
+function scenesAtClick(page: Page): Promise<Array<string | undefined>> {
+  return page.evaluate(() => [...(window as unknown as { __sceneAtClick: Array<string | undefined> }).__sceneAtClick]);
+}
+
 async function turnOn(page: Page): Promise<void> {
   await sound(page).click();
   await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
@@ -195,6 +217,54 @@ test('con el módulo de audio ya cargado, el primer toque también crea el conte
   await expect(sound(page)).not.toHaveAttribute('aria-busy', 'true', { timeout: 30_000 });
   await expect(page.locator('[data-sound-note]')).toBeHidden();
   expect((await gestureLog(page)).states).toEqual(['running']);
+});
+
+test('un clic en Sonido antes de que cargue la escena cuenta: el contexto nace en el gesto y al montar el sonido queda encendido con un solo contexto', async ({ page }) => {
+  await watchContexts(page);
+  const chunk = await delayAppChunk(page, 3000);
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-scene', 'pending');
+  await expect(sound(page)).toBeVisible();
+  await recordSceneAtClick(page);
+  expect((await gestureLog(page)).created).toHaveLength(0);
+  await sound(page).click();
+  await expect(page.locator('html')).toHaveAttribute('data-scene', 'pending');
+  expect(await scenesAtClick(page)).toEqual(['pending']);
+  const atClick = await gestureLog(page);
+  expect(chunk.served).toBe(1);
+  expect(atClick.created).toEqual([{ sameTask: true, active: true }]);
+  expect(atClick.resumed.length).toBeGreaterThan(0);
+  expect(atClick.resumed.every((entry) => entry.sameTask)).toBe(true);
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(sound(page)).toHaveAttribute('aria-busy', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-scene', 'live', { timeout: 90_000 });
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'true');
+  await expect(sound(page)).not.toHaveAttribute('aria-busy', 'true', { timeout: 30_000 });
+  await expect(page.locator('[data-sound-note]')).toBeHidden();
+  await expect(ambientButton(page)).toBeVisible();
+  const settled = await gestureLog(page);
+  expect(settled.created).toHaveLength(1);
+  expect(settled.states).toEqual(['running']);
+});
+
+test('dos clics en Sonido antes de que cargue la escena la dejan apagada y sin contexto abierto', async ({ page }) => {
+  await watchContexts(page);
+  await delayAppChunk(page, 3000);
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-scene', 'pending');
+  await recordSceneAtClick(page);
+  await sound(page).click();
+  await sound(page).click();
+  expect(await scenesAtClick(page)).toEqual(['pending', 'pending']);
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(sound(page)).not.toHaveAttribute('aria-busy');
+  await expect(page.locator('html')).toHaveAttribute('data-scene', 'live', { timeout: 90_000 });
+  await expect(sound(page)).toHaveAttribute('aria-pressed', 'false');
+  await expect(sound(page)).not.toHaveAttribute('aria-busy');
+  await expect(page.locator('[data-ambient]')).toBeHidden();
+  const settled = await gestureLog(page);
+  expect(settled.created).toHaveLength(1);
+  expect(settled.states).toEqual(['closed']);
 });
 
 test('cada gota suena desde su evento y la pausa las silencia', async ({ page }) => {

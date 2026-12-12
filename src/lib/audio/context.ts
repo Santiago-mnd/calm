@@ -1,4 +1,5 @@
 let primed: AudioContext | null = null;
+let early = false;
 
 export function createContext(): AudioContext {
   const scope = globalThis as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
@@ -61,4 +62,22 @@ export function releasePrimedContext(): void {
   } catch {
     return;
   }
+}
+
+export function toggleEarlyIntent(): boolean {
+  early = !early;
+  if (early) primeContext();
+  else releasePrimedContext();
+  return early;
+}
+
+export function takeEarlyIntent(): boolean {
+  const taken = early;
+  early = false;
+  return taken;
+}
+
+export function dropEarlyIntent(): void {
+  early = false;
+  releasePrimedContext();
 }

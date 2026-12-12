@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { primeContext, releasePrimedContext, takePrimedContext } from '../../../src/lib/audio/context';
+import {
+  dropEarlyIntent,
+  primeContext,
+  releasePrimedContext,
+  takeEarlyIntent,
+  takePrimedContext,
+  toggleEarlyIntent,
+} from '../../../src/lib/audio/context';
 import { createEngine } from '../../../src/lib/audio/engine';
 import { FakeAudioContext, settle } from './fake-audio';
 
@@ -17,6 +24,7 @@ function stubWebAudio(): { fakes: FakeAudioContext[]; options: unknown[] } {
 }
 
 afterEach(() => {
+  dropEarlyIntent();
   releasePrimedContext();
   vi.unstubAllGlobals();
 });
@@ -97,6 +105,51 @@ describe('contexto preparado dentro del gesto', () => {
     expect(takePrimedContext()).toBeNull();
     releasePrimedContext();
     expect(fakes[0]?.closeCalls).toBe(1);
+  });
+});
+
+describe('intención de encender antes de que cargue la escena', () => {
+  it('el primer clic prepara el contexto y deja la intención; el siguiente la quita y lo suelta', async () => {
+    const { fakes } = stubWebAudio();
+    expect(toggleEarlyIntent()).toBe(true);
+    expect(fakes).toHaveLength(1);
+    expect(fakes[0]?.resumeCalls).toBe(1);
+    expect(toggleEarlyIntent()).toBe(false);
+    await settle();
+    expect(fakes[0]?.closeCalls).toBe(1);
+    expect(takeEarlyIntent()).toBe(false);
+  });
+
+  it('la intención se entrega una sola vez y el contexto sigue disponible para el motor', () => {
+    const { fakes } = stubWebAudio();
+    toggleEarlyIntent();
+    expect(takeEarlyIntent()).toBe(true);
+    expect(takeEarlyIntent()).toBe(false);
+    expect(takePrimedContext()).toBe(fakes[0]);
+  });
+
+  it('el gesto posterior reanuda el mismo contexto y el motor lo adopta sin crear otro', async () => {
+    const { fakes } = stubWebAudio();
+    toggleEarlyIntent();
+    takeEarlyIntent();
+    primeContext();
+    const engine = createEngine({ prepare: () => Promise.resolve(), visibility: null });
+    engine.toggle();
+    expect(fakes).toHaveLength(1);
+    expect(engine.context).toBe(fakes[0] as unknown);
+    await settle();
+    expect(engine.state).toBe('on');
+    engine.destroy();
+  });
+
+  it('soltar la intención cierra el contexto y no deja nada pendiente', async () => {
+    const { fakes } = stubWebAudio();
+    toggleEarlyIntent();
+    dropEarlyIntent();
+    await settle();
+    expect(fakes[0]?.closeCalls).toBe(1);
+    expect(takeEarlyIntent()).toBe(false);
+    expect(takePrimedContext()).toBeNull();
   });
 });
 

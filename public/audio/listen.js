@@ -767,6 +767,43 @@ function createAmbient(deps) {
 		}
 	};
 }
+// src/lib/audio/context.ts
+let primed = null;
+function createContext() {
+	const scope = globalThis;
+	const Constructor = scope.AudioContext ?? scope.webkitAudioContext;
+	if (!Constructor) throw new Error("Web Audio no está disponible");
+	return new Constructor({ latencyHint: "interactive" });
+}
+function resumeContext(context) {
+	try {
+		return context.resume();
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
+function suspendContext(context) {
+	try {
+		return context.suspend();
+	} catch (error) {
+		return Promise.reject(error);
+	}
+}
+function unlock(context) {
+	try {
+		const source = context.createBufferSource();
+		source.buffer = context.createBuffer(1, 1, 22050);
+		source.connect(context.destination);
+		source.start(0);
+	} catch {
+		return;
+	}
+}
+function takePrimedContext() {
+	const taken = primed;
+	primed = null;
+	return taken && taken.state !== "closed" ? taken : null;
+}
 // src/lib/audio/volume.ts
 const volumeTuning = {
 	exponent: 2,
@@ -791,30 +828,10 @@ const engineTuning = {
 	loadTimeoutMs: 1e4
 };
 function defaultCreateContext() {
-	const scope = globalThis;
-	const Constructor = scope.AudioContext ?? scope.webkitAudioContext;
-	if (!Constructor) throw new Error("Web Audio no está disponible");
-	return new Constructor({ latencyHint: "interactive" });
+	return takePrimedContext() ?? createContext();
 }
 function defaultVisibility() {
 	return typeof document === "undefined" ? null : document;
-}
-function resumeContext(context) {
-	try {
-		return context.resume();
-	} catch (error) {
-		return Promise.reject(error);
-	}
-}
-function unlock(context) {
-	try {
-		const source = context.createBufferSource();
-		source.buffer = context.createBuffer(1, 1, 22050);
-		source.connect(context.destination);
-		source.start(0);
-	} catch {
-		return;
-	}
 }
 function createEngine(options) {
 	const listeners = /* @__PURE__ */ new Set();
@@ -835,6 +852,8 @@ function createEngine(options) {
 	let announced = false;
 	let destroyed = false;
 	let preparing = null;
+	let resuming = null;
+	let suspending = null;
 	let suspendTimer = null;
 	let loadTimer = null;
 	function notify() {
@@ -848,13 +867,6 @@ function createEngine(options) {
 		if (loadTimer !== null) clearTimeout(loadTimer);
 		loadTimer = null;
 	}
-	function scheduleSuspend() {
-		clearSuspendTimer();
-		suspendTimer = setTimeout(() => {
-			suspendTimer = null;
-			if (context && context.state === "running" && (!wanted || hidden)) quietly(() => context?.suspend());
-		}, suspendDelayMs);
-	}
 	function quietly(action) {
 		try {
 			action()?.catch(() => void 0);
@@ -862,10 +874,56 @@ function createEngine(options) {
 			return;
 		}
 	}
+	function wantsRunning() {
+		return wanted && !hidden;
+	}
+	function scheduleSuspend() {
+		clearSuspendTimer();
+		suspendTimer = setTimeout(() => {
+			suspendTimer = null;
+			suspendIfIdle();
+		}, suspendDelayMs);
+	}
+	function ensureSuspend() {
+		if (suspendTimer !== null || suspending || wantsRunning()) return;
+		if (context && context.state === "running") scheduleSuspend();
+	}
+	function suspendIfIdle() {
+		const target = context;
+		if (!target || destroyed || wantsRunning() || suspending || resuming || target.state !== "running") return;
+		const operation = suspendContext(target);
+		suspending = operation;
+		const finish = () => {
+			if (suspending !== operation || destroyed) return;
+			suspending = null;
+			update();
+			resumeIfNeeded();
+		};
+		operation.then(finish, finish);
+	}
+	function startResume(target) {
+		const operation = resumeContext(target);
+		resuming = operation;
+		const finish = () => {
+			if (resuming !== operation || destroyed) return;
+			resuming = null;
+			update();
+			ensureSuspend();
+		};
+		operation.then(finish, finish);
+		return operation;
+	}
+	function resumeIfNeeded() {
+		const target = context;
+		if (!target || destroyed || !wantsRunning() || resuming || suspending) return;
+		if (target.state === "running" || target.state === "closed") return;
+		clearSuspendTimer();
+		startResume(target);
+	}
 	function derive() {
 		if (!wanted) return "off";
 		if (starting) return "loading";
-		if (hidden || !context || context.state !== "running") return "interrupted";
+		if (hidden || !context || context.state !== "running" || suspending) return "interrupted";
 		return "on";
 	}
 	function targetLevel() {
@@ -952,7 +1010,7 @@ function createEngine(options) {
 		starting = true;
 		retried = false;
 		unlock(current);
-		const resuming = resumeContext(current);
+		const resumed = startResume(current);
 		if (!preparing) preparing = options.prepare(current).catch((error) => {
 			preparing = null;
 			throw error;
@@ -962,7 +1020,7 @@ function createEngine(options) {
 			if (mine === epoch && starting) fail();
 		}, loadTimeoutMs);
 		update();
-		Promise.all([resuming, preparing]).then(() => {
+		Promise.all([resumed, preparing]).then(() => {
 			if (mine !== epoch || destroyed) return;
 			clearLoadTimer();
 			starting = false;
@@ -981,21 +1039,23 @@ function createEngine(options) {
 		starting = false;
 		clearLoadTimer();
 		update();
+		ensureSuspend();
 	}
 	function retry() {
 		retried = true;
-		if (!context) return;
-		resumeContext(context).then(update, update);
+		if (context) startResume(context);
 	}
 	function onStateChange() {
 		update();
-		if (wanted && !starting && !hidden && context && context.state !== "running" && context.state !== "closed") resumeContext(context).then(update, () => void 0);
+		resumeIfNeeded();
+		ensureSuspend();
 	}
 	function onVisibility() {
 		hidden = Boolean(visibility?.hidden);
 		if (!context) return;
-		if (!hidden && wanted && !starting && context.state !== "running") resumeContext(context).then(update, () => void 0);
+		resumeIfNeeded();
 		update();
+		ensureSuspend();
 	}
 	visibility?.addEventListener("visibilitychange", onVisibility);
 	return {
@@ -1044,6 +1104,8 @@ function createEngine(options) {
 			starting = false;
 			clearLoadTimer();
 			clearSuspendTimer();
+			resuming = null;
+			suspending = null;
 			visibility?.removeEventListener("visibilitychange", onVisibility);
 			const closing = context;
 			if (state !== "off") {
