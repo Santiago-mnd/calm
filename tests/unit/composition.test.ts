@@ -90,6 +90,7 @@ describe('tramo reversible', () => {
     expect(scene.puddle.shallowDensity).toBe(0.34);
     expect(scene.puddle.deepDensity).toBe(0.46);
     expect(scene.puddle.wetness).toBe(0.3);
+    expect(scene.puddle.granulation).toBe(0.55);
     expect(scene.stone.baseDensity).toBe(0.2);
     expect(scene.reflection.skyLoad).toBe(1);
     expect(scene.reflection.stoneStrength).toBe(0.36);
@@ -102,6 +103,19 @@ describe('tramo reversible', () => {
     expect(scene.puddle.wetness).toBeCloseTo(tramo.puddleWetness[1], 10);
     expect(scene.stone.baseDensity).toBeCloseTo(0.2 * tramo.stonePigment, 10);
     expect(scene.reflection.skyLoad).toBeCloseTo(tramo.skyLoad, 10);
+  });
+
+  it('la humedad final no vuelve a difuminar toda la orilla del charco', () => {
+    expect(tramo.puddleWetness[1]).toBeLessThanOrEqual(0.62);
+    expect(tramo.puddleWetness[1]).toBeGreaterThan(tramo.puddleWetness[0]);
+    expect(composeActII(input({ progress: 1 })).puddle.wetness).toBeLessThanOrEqual(0.62);
+  });
+
+  it('el agua profunda se aclara igual que la somera para leerse como la misma aguada', () => {
+    expect(tramo.puddleDeep).toBe(tramo.puddleShallow);
+    const start = composeActII(input({ progress: 0 }));
+    const end = composeActII(input({ progress: 1 }));
+    expect(end.puddle.deepDensity / start.puddle.deepDensity).toBeCloseTo(end.puddle.shallowDensity / start.puddle.shallowDensity, 10);
   });
 
   it('el pigmento se aclara y el papel se humedece de forma continua y monótona', () => {

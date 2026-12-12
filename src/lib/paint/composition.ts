@@ -104,11 +104,11 @@ export const stillProgress = 0;
 
 export const tramo = {
   puddleShallow: 0.6,
-  puddleDeep: 0.52,
+  puddleDeep: 0.6,
   stonePigment: 0.8,
   stoneReflection: 0.62,
   skyLoad: 0.55,
-  puddleWetness: [0.3, 0.78],
+  puddleWetness: [0.3, 0.58],
   planeWetness: 0.22,
 } as const;
 
