@@ -193,7 +193,7 @@ Si no hay un Android de gama media, su umbral queda pendiente y así se reporta.
 | Codex (GPT-6.2 Sol) | Revisor técnico independiente en solo lectura, sobre la entrega de cada fase. Recibe el código y los datos, sin la conclusión del coordinador. Aparte, con Sol low y la skill `writing`, redacta los textos ES y EN |
 | Mac del owner | GPU real para medir y Web Inspector remoto para el iPhone |
 
-Rige «Merge antes de continuar», porque el proyecto no está habilitado para merges autónomos. El humo y el rollback quedan listos para habilitarlo después. El repo usa la identidad de git personal del owner.
+Desde el 27-dic-2026 el agente mezcla sus PRs con las pruebas en verde (regla global «PRs y merges»). El humo y el rollback siguen pendientes. El repo usa la identidad de git personal del owner.
 
 ## 7. Fases
 

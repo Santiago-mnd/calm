@@ -37,9 +37,9 @@ Las imágenes de `docs/kickoff/visual/` son dirección artística, no assets: su
 
 Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto directo por la IP de Tailscale del VPS. Antes se revisan `ss -ltnp` y la tabla de servicios de las reglas globales, que lista los puertos ocupados. No se usa `tailscale serve` sin `--http=`, ni `reset`. Al terminar se apaga solo lo que levantó la sesión.
 
-## Merge autónomo
+## PRs y merges
 
-**No habilitado.** Rige «Merge antes de continuar»: el owner prueba y ordena el merge de todo PR con código. Para habilitarlo faltan:
+El agente hace el PR y lo mezcla con las pruebas en verde, según la regla global «PRs y merges» (27-dic-2026). El owner prueba el resultado en su teléfono. A la red de seguridad le faltan:
 
 1. Protección de `main` y CI que bloquee el merge en rojo (necesita el sí del owner).
 2. Prueba de humo después de cada despliegue (`scripts/smoke.ts`, por escribir).
@@ -50,7 +50,7 @@ Servidor temporal en el VPS con su propio puerto y hora de apagado, abierto dire
 
 | Quién | Qué |
 |---|---|
-| Owner | Decide en cada compuerta, prueba en su teléfono y mergea |
+| Owner | Decide en cada compuerta y prueba en su teléfono |
 | Claude Opus (coordinador) | Escribe los encargos, revisa contra `DIRECTION.md` y `PLAN.md`, mantiene este archivo e `INFRA.md` |
 | Claude Opus (builder) | Implementa con encargos cerrados y reporta con mediciones |
 | Fable | Refina lo artístico: papel, granulación, bordes, agua y gota |
